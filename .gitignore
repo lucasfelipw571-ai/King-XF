@@ -1,4 +1,5 @@
 .env
+.env.*
 .venv/
 __pycache__/
 *.py[cod]
@@ -22,8 +23,6 @@ economy_data.json
 economy_data.json.tmp
 preventive_moderation_data.json
 preventive_moderation_data.json.tmp
-mercadopago_store_data.json
-mercadopago_store_data.json.tmp
 python_academy_data.json
 python_academy_data.json.tmp
 language_settings.json

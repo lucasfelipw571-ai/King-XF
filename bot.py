@@ -105,7 +105,6 @@ class KingXF(commands.Bot):
             "server_tools",
             "preventive_moderation",
             "ai_tools",
-            "mercadopago_store",
             "python_academy",
         ):
             try:
@@ -568,11 +567,6 @@ def make_dashboard_embed(guild: discord.Guild | None) -> discord.Embed:
         inline=False,
     )
     embed.add_field(
-        name="Loja Mercado Pago",
-        value="`/paymentdashboard` — configurar produtos, carrinho e canais de venda\n`/store` — abrir a loja com carrinho privado",
-        inline=False,
-    )
-    embed.add_field(
         name="Python Academy",
         value="`/pythonacademy` — criar uma academia completa de Python em inglês (somente gerentes)",
         inline=False,
@@ -636,7 +630,7 @@ class DashboardView(discord.ui.View):
             "• `/askai` e `/summarize` usam a chave NVIDIA configurada no arquivo `.env`; `/aimemory`, `/airemember` e `/aifacts` controlam contexto e fatos.\n"
             "• `/serverplan` monta uma prévia de cargos e canais; só cria a estrutura após a confirmação.\n"
             "• `/transcribe` transcreve anexos de áudio com NVIDIA Riva.\n"
-            "• `/paymentdashboard` — configure a loja Mercado Pago, os produtos e os canais de venda.\n"
+
             "• `/store` — abra a loja com carrinho privado.\n"
             "• `/pythonacademy` — crie ou repare a categoria de aulas completas de Python (somente gerentes).",
             ephemeral=True,

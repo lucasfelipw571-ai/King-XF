@@ -89,8 +89,6 @@ Keep that terminal open while the bot is online. When it starts successfully, it
 - `/modpanel` — open the moderator-only control panel.
 - `/ticketdashboard` — configure and manage the ticket system.
 - `/giveawaydashboard` — create and manage giveaways.
-- `/paymentdashboard` — configure the Mercado Pago cart store.
-- `/store` — open the private-cart store.
 - `/pythonacademy` — create the complete, read-only Python Academy category.
 
 ## Python Academy
@@ -183,40 +181,3 @@ python -m pip install nvidia-riva-client
 
 The AI tools send the text you submit (or the selected channel messages/audio attachment) to NVIDIA for processing. Do not submit passwords, API keys, or other private information.
 
-## Mercado Pago cart and private orders
-
-King XF can sell one-time products using a private Discord cart and the secure Mercado Pago checkout page. The buyer can add more than one product to the same cart and select quantities from 1 to 99. Mercado Pago displays the available **Pix** and **card** options, including the Pix QR code and copy-and-paste code. The bot never asks for, receives, or stores card information or a Pix key.
-
-After the buyer presses **Start an Order**, the bot creates a private Discord thread. The buyer manages the cart there and receives the payment confirmation there. A valid Mercado Pago webhook is required before King XF marks an order as paid. The sales team then delivers the purchase manually in that private thread. Order and product data are saved in `mercadopago_store_data.json`.
-
-### Before configuring the store
-
-1. Create and verify a Mercado Pago seller account in the name of the person or business that will receive the payments.
-2. Host the bot where it has a public HTTPS address. Mercado Pago cannot send payment confirmations to `localhost`. The public address must forward HTTPS traffic to the bot's `MERCADOPAGO_WEBHOOK_PORT`.
-3. Give King XF **Create Private Threads**, **Send Messages in Threads**, **Manage Threads**, **Read Message History**, **Send Messages**, and **Embed Links** in the relevant channels. Sales staff need **Manage Threads** on the order channel to see and deliver in the private order threads.
-4. In the Mercado Pago developer panel, create a payment webhook pointing to `https://YOUR-DOMAIN/mercadopago/webhook`. Copy the webhook secret from that configuration.
-
-### Add the private Mercado Pago settings
-
-In `.env`, add your own values:
-
-```text
-MERCADOPAGO_ACCESS_TOKEN=YOUR_PRIVATE_ACCESS_TOKEN
-MERCADOPAGO_WEBHOOK_SECRET=YOUR_WEBHOOK_SECRET
-MERCADOPAGO_WEBHOOK_PORT=4242
-MERCADOPAGO_PUBLIC_BASE_URL=https://YOUR-DOMAIN
-# Use true only with Mercado Pago test credentials.
-MERCADOPAGO_USE_SANDBOX=false
-```
-
-Keep the access token and webhook secret private. Do not put them in Discord messages, screenshots, a Git repository, or `.env.example`. Restart King XF after changing `.env`. Test with Mercado Pago test credentials before accepting real payments.
-
-### Configure products in Discord
-
-1. Run `/paymentdashboard` as a server manager.
-2. Choose **Canal dos pedidos**: a normal text channel that will contain the private order threads.
-3. Optionally choose **Canal de vendas**: a private staff channel that receives approved-payment logs.
-4. Use **Adicionar produto** for each product. Prices are entered in BRL, for example `19,90`.
-5. Run `/paymentdashboard` in the channel where customers should see the store and press **Publicar loja aqui**.
-
-Customers press **Start an Order** or run `/store`. They add products to the private cart, change quantities, and press **Pay securely**. Mercado Pago securely handles Pix or card payment and King XF confirms a payment only after checking the signed webhook and the approved payment details. A customer returning to Discord by itself does not confirm a sale.
