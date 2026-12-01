@@ -1,6 +1,6 @@
 # King XF Discord Bot
 
-An English-language Discord bot with moderation tools, private support tickets, giveaways, join-only invite tracking, welcome messages, an embed editor, economy and games, server utilities, optional NVIDIA AI tools, polls, and custom replies. Staff dashboards are in Portuguese; member-facing bot messages remain in English.
+An English-language Discord bot with moderation tools, preventive moderation, private support tickets, giveaways, join-only invite tracking, welcome messages, an embed editor, gamification, server utilities, optional NVIDIA AI tools, polls, and custom replies. Staff dashboards are in Portuguese; member-facing bot messages remain in English.
 
 ## Invite tracking
 
@@ -89,6 +89,15 @@ Keep that terminal open while the bot is online. When it starts successfully, it
 - `/modpanel` — open the moderator-only control panel.
 - `/ticketdashboard` — configure and manage the ticket system.
 - `/giveawaydashboard` — create and manage giveaways.
+- `/paymentdashboard` — configure the Mercado Pago cart store.
+- `/store` — open the private-cart store.
+- `/pythonacademy` — create the complete, read-only Python Academy category.
+
+## Python Academy
+
+Run `/pythonacademy` as a server manager and select **Criar ou reparar academia**. King XF creates a read-only `🐍 Python Academy` category and publishes a complete English-language Python course in 15 ordered channels: setup, syntax, control flow, collections, functions, modules, files and errors, OOP, type hints, testing, async programming, APIs and databases, security and performance, and practical projects. Each chapter includes examples and a challenge.
+
+The button only adds missing channels or lessons; it does not delete existing channels or messages. King XF needs **Manage Channels**, **Send Messages**, and **Read Message History**. Members can read the lessons but cannot chat inside course channels by default.
 
 ## Ticket dashboard
 
@@ -130,11 +139,29 @@ Run `/welcomedashboard` as a server manager. Choose the channel, edit the welcom
 
 Run `/embededitor` as a server manager in the channel where you want the final embed. Use **Personalizar embed**, fill in the content and optional image URL, review the private preview, and click **Publicar embed**. The bot needs permission to send messages and embeds in that channel.
 
-### Economy and games
+### Gamification
 
-`/economydashboard` lets managers set the currency name and symbol, daily reward, work reward range, and add shop items. Shop items are cosmetic inventory entries; they do not grant Discord roles or permissions. To remove a shop item, use `/shopremove` with its ID from `/shop`.
+`/gamdashboard` lets managers set XP per message, daily check-in XP, and level-to-role rewards. Currency, mining, fishing, daily coins, and the shop live in the economy module.
 
-Member commands: `/balance`, `/daily`, `/work`, `/pay`, `/shop`, `/buy`, `/inventory`, `/walletleaderboard`, `/coinflip`, `/ship`, and `/profile`. Economy balances and settings are saved in `economy_data.json`. `/ship` is a just-for-fun score, and `/coinflip` is a random wager; no real money is involved.
+Member commands: `/missions`, `/ranking`, `/ship`, and `/profile`. XP, levels, streaks, missions, and settings are saved in `gamification_data.json`. Messages earn XP on a 45-second cooldown, daily and weekly missions reset on UTC boundaries, and `/ranking` shows the top 10 by total XP. The economy `/daily` also grants the configured gamification check-in XP.
+
+### Economy and shop
+
+`/ecodashboard` opens the economy dashboard for managers. It configures the minimum and maximum payout of `/work`, `/mine`, and `/fish`, the base `/daily` payout plus streak bonus and cap, cooldowns in seconds, the exact 100% drop tables for six ores and six fish, the shop products, the coin name and emoji, and the casino.
+
+Members earn coins with `/work`, `/mine`, `/fish`, and `/daily`. `/mine` rolls coal, iron, bronze, silver, gold, or diamond; `/fish` rolls tuvira, carpa, salmão, atum, tubarão, or peixe-lua. Rarer drops multiply the base payout. `/daily` increases the streak when the previous check-in was the day before and adds the configured bonus per streak step. `/wallet` shows a balance, `/ecoranking` shows the top 10, `/inventory` lists ores, fish, and purchased items, `/shop` opens the buyable catalog, and `/buy` purchases by product ID. Role products are delivered immediately; if the role cannot be delivered, no coins are charged. Data lives in `economy_data.json`.
+
+### Casino
+
+The **Moeda** dashboard button sets the coin name and emoji used across every economy message. The **Cassino** button sets the minimum and maximum bet, cooldown, `/coinflip` payout, and `/dice` payout. The **Slots** button sets the payouts for three equal and two equal reels.
+
+`/coinflip bet choice` pays the configured multiplier on a correct heads-or-tails call. `/dice bet guess` pays the configured multiplier on an exact 1-6 roll. `/slots bet` rolls three weighted reels and pays the configured multiplier for three equal or two equal symbols. `/casino` shows bet count, wins, losses, and net profit. The bet is deducted before the roll and returned only through the configured payout, so the casino always keeps a house edge. Bets outside the configured range, insufficient balance, and active cooldown are rejected before any coins move.
+
+### Preventive moderation
+
+`/preventpanel` opens the full prevention dashboard. Managers can set spam thresholds, timeout length, raid detection, mention limits, blocked words, allowed link domains, exempt roles and channels, the log channel, and the quarantine role. The dashboard also toggles the system, applies or reverts a server-wide lockdown, and shows statistics and the last 200 cases.
+
+Detection runs on messages and edits. Spam counts messages inside a window, raid counts new accounts inside a window, and both can delete a message, apply a timeout, or trigger a lockdown. `/modstats`, `/modcases`, `/modlock`, and `/modunlock` expose the same actions as slash commands. Every action is written to the configured log channel and to `preventive_moderation_data.json`. Lockdown stores the previous channel overwrites so reverting restores them exactly.
 
 ### Member and server tools
 
@@ -142,7 +169,9 @@ Member commands: `/balance`, `/daily`, `/work`, `/pay`, `/shop`, `/buy`, `/inven
 
 ### NVIDIA AI tools (optional)
 
-`/askai` answers a question privately, `/summarize` privately summarizes recent text messages in the current channel, `/serverplan` creates a preview of roles and channels and waits for the manager to approve it, and `/transcribe` transcribes an attached audio file. AI commands need a valid `NVIDIA_API_KEY` in `.env`; never paste that key into Discord or chat. `NVIDIA_CHAT_MODEL` selects the chat model. Restart the bot after changing `.env`.
+`/askai` answers a question privately using the member's language, the last 20 turns of personal memory, optional recent channel context, and permanent server facts. `/summarize` privately summarizes recent text messages in the current channel in the caller's language. `/serverplan` creates a preview of roles and channels and waits for a manager to approve it. `/transcribe` transcribes an attached audio file.
+
+`/aimemory` opens the AI dashboard: memory and context toggle, context size, token limit, temperature, permanent persona, server facts, memory wipe, and usage stats. `/airemember` saves a fact, `/aiforget` removes one by ID, `/aifacts` lists them, and `/aistats` shows usage. Facts and settings live in `kingxf_memory.sqlite3`. AI commands need a valid `NVIDIA_API_KEY` in `.env`; never paste that key into Discord or chat. `NVIDIA_CHAT_MODEL` selects the chat model. Restart the bot after changing `.env`.
 
 The transcription command uses NVIDIA Riva. Install its client only if you want transcription:
 
@@ -153,3 +182,41 @@ python -m pip install nvidia-riva-client
 `NVIDIA_ASR_LANGUAGE` defaults to `en-US`; set it to `pt-BR` to request Brazilian Portuguese. The transcription command accepts WAV, OGG, OPUS, or FLAC attachments up to 20 MB. NVIDIA's Parakeet model supports Portuguese and other languages; the selected NVIDIA service and language setting determine how a file is processed. `/serverplan` creates roles without permissions and ordinary channels. The bot needs **Manage Roles** and **Manage Channels** to apply an approved plan; it does not grant created roles extra permissions.
 
 The AI tools send the text you submit (or the selected channel messages/audio attachment) to NVIDIA for processing. Do not submit passwords, API keys, or other private information.
+
+## Mercado Pago cart and private orders
+
+King XF can sell one-time products using a private Discord cart and the secure Mercado Pago checkout page. The buyer can add more than one product to the same cart and select quantities from 1 to 99. Mercado Pago displays the available **Pix** and **card** options, including the Pix QR code and copy-and-paste code. The bot never asks for, receives, or stores card information or a Pix key.
+
+After the buyer presses **Start an Order**, the bot creates a private Discord thread. The buyer manages the cart there and receives the payment confirmation there. A valid Mercado Pago webhook is required before King XF marks an order as paid. The sales team then delivers the purchase manually in that private thread. Order and product data are saved in `mercadopago_store_data.json`.
+
+### Before configuring the store
+
+1. Create and verify a Mercado Pago seller account in the name of the person or business that will receive the payments.
+2. Host the bot where it has a public HTTPS address. Mercado Pago cannot send payment confirmations to `localhost`. The public address must forward HTTPS traffic to the bot's `MERCADOPAGO_WEBHOOK_PORT`.
+3. Give King XF **Create Private Threads**, **Send Messages in Threads**, **Manage Threads**, **Read Message History**, **Send Messages**, and **Embed Links** in the relevant channels. Sales staff need **Manage Threads** on the order channel to see and deliver in the private order threads.
+4. In the Mercado Pago developer panel, create a payment webhook pointing to `https://YOUR-DOMAIN/mercadopago/webhook`. Copy the webhook secret from that configuration.
+
+### Add the private Mercado Pago settings
+
+In `.env`, add your own values:
+
+```text
+MERCADOPAGO_ACCESS_TOKEN=YOUR_PRIVATE_ACCESS_TOKEN
+MERCADOPAGO_WEBHOOK_SECRET=YOUR_WEBHOOK_SECRET
+MERCADOPAGO_WEBHOOK_PORT=4242
+MERCADOPAGO_PUBLIC_BASE_URL=https://YOUR-DOMAIN
+# Use true only with Mercado Pago test credentials.
+MERCADOPAGO_USE_SANDBOX=false
+```
+
+Keep the access token and webhook secret private. Do not put them in Discord messages, screenshots, a Git repository, or `.env.example`. Restart King XF after changing `.env`. Test with Mercado Pago test credentials before accepting real payments.
+
+### Configure products in Discord
+
+1. Run `/paymentdashboard` as a server manager.
+2. Choose **Canal dos pedidos**: a normal text channel that will contain the private order threads.
+3. Optionally choose **Canal de vendas**: a private staff channel that receives approved-payment logs.
+4. Use **Adicionar produto** for each product. Prices are entered in BRL, for example `19,90`.
+5. Run `/paymentdashboard` in the channel where customers should see the store and press **Publicar loja aqui**.
+
+Customers press **Start an Order** or run `/store`. They add products to the private cart, change quantities, and press **Pay securely**. Mercado Pago securely handles Pix or card payment and King XF confirms a payment only after checking the signed webhook and the approved payment details. A customer returning to Discord by itself does not confirm a sale.

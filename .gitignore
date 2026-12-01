@@ -16,7 +16,17 @@ invite_data.json
 invite_data.json.tmp
 welcome_data.json
 welcome_data.json.tmp
+gamification_data.json
+gamification_data.json.tmp
 economy_data.json
 economy_data.json.tmp
+preventive_moderation_data.json
+preventive_moderation_data.json.tmp
+mercadopago_store_data.json
+mercadopago_store_data.json.tmp
+python_academy_data.json
+python_academy_data.json.tmp
+language_settings.json
+language_settings.json.tmp
 venv/
 kingxf_memory.sqlite3

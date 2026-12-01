@@ -5,6 +5,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from core.i18n import add_language_button
+
 
 DATA_FILE = Path(__file__).resolve().parent / "welcome_data.json"
 DEFAULT_EMBED = {

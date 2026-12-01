@@ -9,18 +9,13 @@ from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
 
-load_dotenv()
+from core.i18n import add_language_button
 
 PROJECT_DIR = Path(__file__).resolve().parent
 COMMANDS_FILE = PROJECT_DIR / "custom_commands.json"
 WARNINGS_FILE = PROJECT_DIR / "moderation_warnings.json"
 CHANNEL_LOCKS_FILE = PROJECT_DIR / "channel_locks.json"
 load_dotenv(PROJECT_DIR / ".env", override=True)
-
-print("Caminho do .env:", PROJECT_DIR / ".env")
-print("Arquivo encontrado:", (PROJECT_DIR / ".env").is_file())
-print("NVIDIA_API_KEY existe:", "NVIDIA_API_KEY" in os.environ)
-print("NVIDIA_API_KEY carregada:", bool(os.getenv("NVIDIA_API_KEY", "").strip()))
 
 def read_id(variable_name: str) -> int:
     value = os.getenv(variable_name, "").strip()
@@ -82,38 +77,87 @@ def save_custom_commands(data: dict[str, str]) -> None:
 
 
 class KingXF(commands.Bot):
+    async def sync_commands(self) -> int:
+        try:
+            if GUILD_ID:
+                guild = discord.Object(id=GUILD_ID)
+                self.tree.copy_global_to(guild=guild)
+                synced = await self.tree.sync(guild=guild)
+                print(f"Synced {len(synced)} commands to guild {GUILD_ID}.")
+                return len(synced)
+            synced = await self.tree.sync()
+            print(f"Synced {len(synced)} global commands.")
+            return len(synced)
+        except (app_commands.CommandSyncFailure, discord.HTTPException) as exc:
+            print(f"Command sync failed: {exc}")
+            return 0
+
     async def setup_hook(self) -> None:
         for extension in (
+            "language_system",
             "ticket_system",
             "giveaway_system",
             "invite_tracker",
             "welcome_system",
             "embed_editor",
+            "gamification_system",
             "economy_system",
             "server_tools",
+            "preventive_moderation",
             "ai_tools",
+            "mercadopago_store",
+            "python_academy",
         ):
-            await self.load_extension(extension)
+            try:
+                await self.load_extension(extension)
+            except Exception as exc:
+                print(f"Failed to load {extension}: {type(exc).__name__}: {exc}")
 
-        if GUILD_ID:
-            guild = discord.Object(id=GUILD_ID)
-            self.tree.copy_global_to(guild=guild)
-            synced = await self.tree.sync(guild=guild)
-
-            print("Comandos sincronizados:")
-            for command in synced:
-                print(f"- {command.name}")
-
-            print(f"Synced {len(synced)} commands to the configured server.")
-        else:
-            synced = await self.tree.sync()
-            print(f"Synced {len(synced)} global commands.")
+        await self.sync_commands()
 
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
 intents.invites = True
 bot = KingXF(command_prefix="!", intents=intents)
+
+
+@bot.tree.error
+async def on_app_command_error(
+    interaction: discord.Interaction,
+    error: app_commands.AppCommandError,
+) -> None:
+    original = error.original if isinstance(error, app_commands.CommandInvokeError) else error
+    if isinstance(error, app_commands.CheckFailure):
+        message = "Você não tem permissão para usar este comando."
+    elif isinstance(error, app_commands.CommandOnCooldown):
+        message = f"Comando em recarga. Tente de novo em {error.retry_after:.0f}s."
+    else:
+        name = interaction.command.name if interaction.command else "comando"
+        message = f"Falha ao executar /{name}: {str(original)[:350]}"
+        print(f"App command error in /{name}: {type(original).__name__}: {original}")
+
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except discord.HTTPException:
+        pass
+
+
+@bot.tree.command(name="sync", description="Sincronizar os comandos com o Discord.")
+@app_commands.checks.has_permissions(administrator=True)
+async def sync_commands(interaction: discord.Interaction) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    count = await bot.sync_commands()
+    if count:
+        await interaction.followup.send(f"Sincronizados {count} comandos neste servidor.", ephemeral=True)
+    else:
+        await interaction.followup.send(
+            "Falha na sincronização. Confira o terminal e os comandos registrados.",
+            ephemeral=True,
+        )
 
 
 @bot.event
@@ -415,6 +459,30 @@ async def list_custom_commands(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(message, ephemeral=True)
 
 
+@bot.tree.command(name="allcommands", description="List every slash command registered in King XF.")
+async def list_all_commands(interaction: discord.Interaction) -> None:
+    groups: dict[str, list[str]] = {}
+    for command in sorted(bot.tree.get_commands(), key=lambda item: item.name):
+        binding = getattr(command, "binding", None)
+        group_name = getattr(binding, "qualified_name", None)
+        if not group_name:
+            group_name = getattr(binding, "name", None) or getattr(binding, "__class__", type("X", (), {})).__name__
+        if group_name in {"KingXF", "Bot"}:
+            group_name = "Geral"
+        groups.setdefault(str(group_name), []).append(f"`/{command.name}`")
+
+    embed = discord.Embed(title="Comandos do King XF", color=discord.Color.blurple())
+    total = sum(len(items) for items in groups.values())
+    embed.description = f"{total} comandos registrados."
+    for group_name in sorted(groups):
+        embed.add_field(
+            name=group_name,
+            value=" ".join(groups[group_name]),
+            inline=False,
+        )
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
 def make_dashboard_embed(guild: discord.Guild | None) -> discord.Embed:
     embed = discord.Embed(
         title="Painel do King XF",
@@ -466,17 +534,47 @@ def make_dashboard_embed(guild: discord.Guild | None) -> discord.Embed:
         inline=False,
     )
     embed.add_field(
-        name="Economia e jogos",
+        name="Gamificação",
         value=(
-            "`/economydashboard` — configurar moeda e loja\n"
-            "`/daily`, `/work`, `/balance`, `/pay`, `/shop`, `/buy`, `/inventory`\n"
-            "`/coinflip`, `/ship`, `/profile`, `/walletleaderboard`"
+            "`/gamdashboard` — configurar XP e cargos por nível\n"
+            "`/missions`, `/ranking`, `/ship`, `/profile`"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="Economia",
+        value=(
+            "`/ecodashboard` — configure ganhos, chances e loja\n"
+            "`/work`, `/mine`, `/fish`, `/daily` — ganhe moedas\n"
+            "`/wallet`, `/ecoranking`, `/inventory`, `/shop`, `/buy`\n"
+            "`/coinflip`, `/dice`, `/slots`, `/casino` — apostas com a moeda do servidor"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="Moderação preventiva",
+        value=(
+            "`/preventpanel` — painel completo de prevenção\n"
+            "`/modstats`, `/modcases`, `/modlock`, `/modunlock`"
         ),
         inline=False,
     )
     embed.add_field(
         name="IA (requer chave NVIDIA)",
-        value="`/askai`, `/summarize`, `/serverplan`, `/transcribe`",
+        value=(
+            "`/askai`, `/summarize`, `/serverplan`, `/transcribe`\n"
+            "`/aimemory`, `/airemember`, `/aiforget`, `/aifacts`, `/aistats`"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="Loja Mercado Pago",
+        value="`/paymentdashboard` — configurar produtos, carrinho e canais de venda\n`/store` — abrir a loja com carrinho privado",
+        inline=False,
+    )
+    embed.add_field(
+        name="Python Academy",
+        value="`/pythonacademy` — criar uma academia completa de Python em inglês (somente gerentes)",
         inline=False,
     )
     if guild is not None:
@@ -487,12 +585,15 @@ def make_dashboard_embed(guild: discord.Guild | None) -> discord.Embed:
         embed.set_thumbnail(url=bot.user.display_avatar.url)
         embed.set_footer(text=f"King XF • latência {round(bot.latency * 1000)} ms")
 
+    embed.set_footer(text="King XF • painel renovado")
+    embed.timestamp = discord.utils.utcnow()
     return embed
 
 
 class DashboardView(discord.ui.View):
-    def __init__(self) -> None:
+    def __init__(self, guild_id: int | None) -> None:
         super().__init__(timeout=300)
+        add_language_button(self, guild_id)
 
     @discord.ui.button(label="Atualizar", emoji="🔄", style=discord.ButtonStyle.primary)
     async def refresh_dashboard(
@@ -518,6 +619,7 @@ class DashboardView(discord.ui.View):
             "• `/setcommand` — salve uma resposta personalizada (somente gerentes).\n"
             "• `/custom` — exiba uma resposta salva.\n"
             "• `/commands` — liste as respostas salvas.\n"
+            "• `/allcommands` — liste todos os comandos do bot.\n"
             "• `/modpanel` — abra o painel de moderação (somente moderadores).\n"
             "• `/ticketdashboard` — configure e gerencie tickets (somente gerentes).\n"
             "• `/giveawaydashboard` — gerencie sorteios (somente gerentes).\n"
@@ -526,11 +628,17 @@ class DashboardView(discord.ui.View):
             "• `/invitedashboard` — configure o canal de registros (somente gerentes).\n"
             "• `/welcomedashboard` — configure mensagens de boas-vindas.\n"
             "• `/embededitor` — crie e publique embeds revisados.\n"
-            "• `/economydashboard` — configure a moeda e a loja; `/daily`, `/work`, `/pay`, `/shop`, `/buy`, `/coinflip` e `/profile` são comandos de membros.\n"
+            "• `/gamdashboard` — configure XP e cargos por nível; `/missions`, `/ranking`, `/ship` e `/profile` são comandos de membros.\n"
+            "• `/ecodashboard` — configure mínimos, cooldowns, chances, nome/emoji da moeda, cassino e loja; `/work`, `/mine`, `/fish`, `/daily`, `/wallet`, `/ecoranking`, `/inventory`, `/shop` e `/buy` são comandos de membros.\n"
+            "• `/coinflip`, `/dice`, `/slots` e `/casino` — apostas e estatísticas do cassino.\n"
+            "• `/preventpanel` — configure spam, raid, links, palavras e lockdown; `/modstats`, `/modcases`, `/modlock` e `/modunlock` dão o resto.\n"
             "• `/memberinfo`, `/roleinfo`, `/serverinfo` e `/avatar` — consulte informações do servidor.\n"
-            "• `/askai` e `/summarize` usam a chave NVIDIA configurada no arquivo `.env`.\n"
+            "• `/askai` e `/summarize` usam a chave NVIDIA configurada no arquivo `.env`; `/aimemory`, `/airemember` e `/aifacts` controlam contexto e fatos.\n"
             "• `/serverplan` monta uma prévia de cargos e canais; só cria a estrutura após a confirmação.\n"
-            "• `/transcribe` transcreve anexos de áudio com NVIDIA Riva.",
+            "• `/transcribe` transcreve anexos de áudio com NVIDIA Riva.\n"
+            "• `/paymentdashboard` — configure a loja Mercado Pago, os produtos e os canais de venda.\n"
+            "• `/store` — abra a loja com carrinho privado.\n"
+            "• `/pythonacademy` — crie ou repare a categoria de aulas completas de Python (somente gerentes).",
             ephemeral=True,
         )
 
@@ -1256,8 +1364,9 @@ async def open_member_action(
 
 
 class ModerationPanelView(discord.ui.View):
-    def __init__(self) -> None:
+    def __init__(self, guild_id: int) -> None:
         super().__init__(timeout=600)
+        add_language_button(self, guild_id)
 
     @discord.ui.button(label="Silenciar", emoji="⏳", style=discord.ButtonStyle.secondary, row=0)
     async def timeout_member(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -1358,7 +1467,7 @@ async def moderation_panel(interaction: discord.Interaction) -> None:
     embed.set_footer(text="Cada ação exige a permissão correspondente no Discord.")
     await interaction.response.send_message(
         embed=embed,
-        view=ModerationPanelView(),
+        view=ModerationPanelView(interaction.guild_id),
         ephemeral=True,
     )
 
@@ -1367,7 +1476,7 @@ async def moderation_panel(interaction: discord.Interaction) -> None:
 async def dashboard(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(
         embed=make_dashboard_embed(interaction.guild),
-        view=DashboardView(),
+        view=DashboardView(interaction.guild_id),
     )
 
 

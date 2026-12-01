@@ -741,6 +741,8 @@ class TicketCog(commands.Cog):
             inline=False,
         )
         embed.set_footer(text="Use os menus e botões abaixo para configurar os tickets deste servidor.")
+        embed.set_footer(text="King XF • painel renovado")
+        embed.timestamp = discord.utils.utcnow()
         return embed
 
     def format_ticket_template(

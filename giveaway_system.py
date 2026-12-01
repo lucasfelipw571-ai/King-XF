@@ -9,6 +9,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from core.i18n import add_language_button
+
 
 PROJECT_DIR = Path(__file__).resolve().parent
 GIVEAWAY_DATA_FILE = PROJECT_DIR / "giveaways.json"
@@ -241,9 +243,10 @@ class GiveawayRerollModal(discord.ui.Modal, title="Sortear novos vencedores"):
 
 
 class GiveawayDashboardView(discord.ui.View):
-    def __init__(self, cog: "GiveawayCog") -> None:
+    def __init__(self, cog: "GiveawayCog", guild_id: int) -> None:
         super().__init__(timeout=600)
         self.cog = cog
+        add_language_button(self, guild_id)
 
     @discord.ui.button(label="Iniciar sorteio", emoji="🎉", style=discord.ButtonStyle.success, row=0)
     async def start(
@@ -363,6 +366,8 @@ class GiveawayCog(commands.Cog):
         embed.add_field(name="Sorteios encerrados", value=str(len(records) - len(active)), inline=True)
         embed.add_field(name="Total de participações", value=str(total_entries), inline=True)
         embed.set_footer(text="Use os botões abaixo para gerenciar os sorteios.")
+        embed.set_footer(text="King XF • painel renovado")
+        embed.timestamp = discord.utils.utcnow()
         return embed
 
     async def enter_giveaway(self, interaction: discord.Interaction) -> None:
@@ -503,7 +508,7 @@ class GiveawayCog(commands.Cog):
             return
         await interaction.response.send_message(
             embed=self.dashboard_embed(interaction.guild),
-            view=GiveawayDashboardView(self),
+            view=GiveawayDashboardView(self, interaction.guild_id),
             ephemeral=True,
         )
 

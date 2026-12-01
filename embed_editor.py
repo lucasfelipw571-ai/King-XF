@@ -4,6 +4,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from core.i18n import add_language_button
+
 
 def can_manage(interaction: discord.Interaction) -> bool:
     return bool(
@@ -79,9 +81,10 @@ class PublishEmbedView(discord.ui.View):
 
 
 class EmbedEditorView(discord.ui.View):
-    def __init__(self, target_channel: discord.abc.Messageable):
+    def __init__(self, target_channel: discord.abc.Messageable, guild_id: int | None):
         super().__init__(timeout=300)
         self.target_channel = target_channel
+        add_language_button(self, guild_id)
 
     @discord.ui.button(label="Personalizar embed", style=discord.ButtonStyle.primary)
     async def customize(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -105,7 +108,7 @@ class EmbedEditorCog(commands.Cog):
             description="Personalize o título, a descrição, a cor e a imagem. Revise a prévia antes de publicar.",
             color=discord.Color.blurple(),
         )
-        await interaction.response.send_message(embed=embed, view=EmbedEditorView(interaction.channel), ephemeral=True)
+        await interaction.response.send_message(embed=embed, view=EmbedEditorView(interaction.channel, interaction.guild_id), ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

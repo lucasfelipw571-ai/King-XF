@@ -350,6 +350,8 @@ def make_dashboard_embed(cog: InviteTrackerCog, guild: discord.Guild) -> discord
     )
     embed.add_field(name="Comandos", value="/invites, /inviterank e /invitesync", inline=False)
     embed.set_footer(text="A contagem começa após o rastreador ser ativado. Use os botões para editar e pré-visualizar.")
+    embed.set_footer(text="King XF • painel renovado")
+    embed.timestamp = discord.utils.utcnow()
     return embed
 
 
