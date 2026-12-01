@@ -64,6 +64,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "work_cooldown": 30,
     "mine_cooldown": 20,
     "fish_cooldown": 20,
+    "loan_max": 50000,
+    "loan_cooldown": 0,
+    "debt_cap": 50000,
     "ore_rates": {"carvao": 45, "ferro": 25, "bronze": 15, "prata": 9, "ouro": 5, "diamante": 1},
     "fish_rates": {"tuvira": 40, "carpa": 25, "salmao": 15, "atum": 10, "tubarao": 7, "peixe_lua": 3},
     "shop": [],
@@ -91,12 +94,14 @@ def save_store(data: dict) -> None:
 def new_account() -> dict:
     return {
         "coins": 0,
+        "debt": 0,
         "lifetime_coins": 0,
         "daily_date": "",
         "streak": 0,
         "work_at": 0,
         "mine_at": 0,
         "fish_at": 0,
+        "loan_at": 0,
         "casino_at": 0,
         "casino_bets": 0,
         "casino_wins": 0,
@@ -651,6 +656,7 @@ class EconomyCog(commands.Cog):
         for key in (
             "casino_min_bet", "casino_max_bet", "casino_cooldown",
             "coinflip_payout", "dice_payout", "slots_triple_payout", "slots_pair_payout",
+            "loan_max", "loan_cooldown", "debt_cap",
         ):
             try:
                 config[key] = int(config[key])
@@ -672,7 +678,7 @@ class EconomyCog(commands.Cog):
                 account[key] = {}
             for name, amount in new_account()[key].items():
                 account[key].setdefault(name, deepcopy(amount))
-        for key in ("casino_at", "casino_bets", "casino_wins", "casino_losses", "casino_profit"):
+        for key in ("casino_at", "casino_bets", "casino_wins", "casino_losses", "casino_profit", "debt", "loan_at"):
             try:
                 account[key] = int(account[key])
             except (TypeError, ValueError):
@@ -771,11 +777,19 @@ class EconomyCog(commands.Cog):
     def wallet_embed(self, guild_id: int, user: discord.abc.User) -> discord.Embed:
         account = self.account(guild_id, user.id)
         config = self.config(guild_id)
-        embed = discord.Embed(title=f"Carteira de {user.display_name}", color=discord.Color.gold())
+        coins = int(account["coins"])
+        debt = int(account.get("debt", 0))
+        net = coins - debt
+        color = discord.Color.red() if net < 0 else discord.Color.gold()
+        embed = discord.Embed(title=f"Carteira de {user.display_name}", color=color)
         embed.set_thumbnail(url=user.display_avatar.url)
-        embed.add_field(name="Saldo", value=coin_label(config, int(account['coins'])), inline=True)
+        embed.add_field(name="Saldo", value=coin_label(config, coins), inline=True)
         embed.add_field(name="Total ganho", value=coin_label(config, int(account['lifetime_coins'])), inline=True)
         embed.add_field(name="Sequência", value=f"{int(account['streak'])} dia(s)", inline=True)
+        embed.add_field(name="Dívida com o banco", value=coin_label(config, debt), inline=True)
+        embed.add_field(name="Saldo líquido", value=coin_label(config, net), inline=True)
+        if net < 0:
+            embed.set_footer(text="Saldo negativo: pague o empréstimo para voltar ao positivo.")
         return embed
 
     @app_commands.command(name="ecodashboard", description="Configure a economia, os ganhos e a loja.")
@@ -1074,10 +1088,15 @@ class EconomyCog(commands.Cog):
             await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
             return
         accounts = self.data.get("accounts", {}).get(str(interaction.guild.id), {})
-        ranking = sorted(accounts.items(), key=lambda pair: int(pair[1].get("coins", 0)), reverse=True)[:10]
+        ranking = sorted(
+            accounts.items(),
+            key=lambda pair: int(pair[1].get("coins", 0)) - int(pair[1].get("debt", 0)),
+            reverse=True,
+        )[:10]
         config = self.config(interaction.guild.id)
         lines = [
-            f"**{index}.** <@{user_id}> — {coin_label(config, int(data.get('coins', 0)))}"
+            f"**{index}.** <@{user_id}> — "
+            f"{coin_label(config, int(data.get('coins', 0)) - int(data.get('debt', 0)))}"
             for index, (user_id, data) in enumerate(ranking, 1)
         ]
         embed = discord.Embed(title=f"Ranking de {config['coin_name']}", color=discord.Color.gold())
@@ -1180,6 +1199,168 @@ class EconomyCog(commands.Cog):
             bought[name] = int(bought.get(name, 0)) + 1
         self.save()
         return f"Compra concluída: **{product['name']}**."
+
+    @app_commands.command(name="pagar", description="Transfira moedas para outro membro.")
+    @app_commands.describe(member="Quem vai receber", amount="Quantidade de moedas")
+    async def pay(
+        self,
+        interaction: discord.Interaction,
+        member: discord.Member,
+        amount: app_commands.Range[int, 1, MAX_BALANCE],
+    ) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            return
+        if member.id == interaction.user.id:
+            await interaction.response.send_message("Você não pode transferir para si mesmo.", ephemeral=True)
+            return
+        if member.bot:
+            await interaction.response.send_message("Bots não recebem moedas.", ephemeral=True)
+            return
+        config = self.config(interaction.guild.id)
+        sender = self.account(interaction.guild.id, interaction.user.id)
+        receiver = self.account(interaction.guild.id, member.id)
+        if int(sender["coins"]) < amount:
+            await interaction.response.send_message(
+                f"Saldo insuficiente. Você tem {coin_label(config, int(sender['coins']))}.",
+                ephemeral=True,
+            )
+            return
+        room = MAX_BALANCE - int(receiver["coins"])
+        if room <= 0:
+            await interaction.response.send_message(
+                "O saldo de quem vai receber já está no máximo.", ephemeral=True
+            )
+            return
+        actual = min(amount, room)
+        sender["coins"] = int(sender["coins"]) - actual
+        granted = self.add_coins(receiver, actual)
+        self.mark_dirty()
+        self.save()
+        note = "" if actual == amount else f" (o restante não entrou: limite de saldo do destinatário)"
+        await interaction.response.send_message(
+            f"Você transferiu **{coin_label(config, granted)}** para {member.mention}{note}.\n"
+            f"Seu saldo agora: {coin_label(config, int(sender['coins']))}.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @app_commands.command(name="emprestimo", description="Pegue um empréstimo de moedas do banco.")
+    @app_commands.describe(amount="Quanto deseja pegar emprestado")
+    async def loan(
+        self,
+        interaction: discord.Interaction,
+        amount: app_commands.Range[int, 1, MAX_BALANCE],
+    ) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            return
+        config = self.config(interaction.guild.id)
+        account = self.account(interaction.guild.id, interaction.user.id)
+        max_loan = int(config["loan_max"])
+        debt_cap = int(config["debt_cap"])
+        debt = int(account.get("debt", 0))
+        if amount > max_loan:
+            await interaction.response.send_message(
+                f"O máximo por empréstimo é {coin_label(config, max_loan)}.", ephemeral=True
+            )
+            return
+        if debt + amount > debt_cap:
+            await interaction.response.send_message(
+                f"Limite de dívida atingido ({coin_label(config, debt_cap)}). "
+                f"Sua dívida atual: {coin_label(config, debt)}.",
+                ephemeral=True,
+            )
+            return
+        if int(account["coins"]) + amount > MAX_BALANCE:
+            await interaction.response.send_message(
+                "Seu saldo chegaria ao máximo; peça um valor menor.", ephemeral=True
+            )
+            return
+        cooldown = int(config["loan_cooldown"])
+        if cooldown:
+            remaining = self.cooldown_remaining(account, "loan_at", cooldown)
+            if remaining:
+                await interaction.response.send_message(
+                    f"Espere {remaining}s para pegar outro empréstimo.", ephemeral=True
+                )
+                return
+        granted = self.add_coins(account, amount)
+        account["debt"] = debt + amount
+        self.mark_now(account, "loan_at")
+        self.save()
+        await interaction.response.send_message(
+            f"🏦 O banco emprestou **{coin_label(config, granted)}**.\n"
+            f"Saldo: {coin_label(config, int(account['coins']))} · "
+            f"Dívida: {coin_label(config, int(account['debt']))}.\n"
+            f"Use `/pagaremprestimo` para pagar."
+        )
+
+    @app_commands.command(name="pagaremprestimo", description="Pague a dívida do empréstimo ao banco.")
+    @app_commands.describe(amount="Quanto pagar (vazio = pagar tudo o que der)")
+    async def repay(
+        self,
+        interaction: discord.Interaction,
+        amount: app_commands.Range[int, 1, MAX_BALANCE] | None = None,
+    ) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            return
+        config = self.config(interaction.guild.id)
+        account = self.account(interaction.guild.id, interaction.user.id)
+        debt = int(account.get("debt", 0))
+        if debt <= 0:
+            await interaction.response.send_message("Você não tem dívida com o banco.", ephemeral=True)
+            return
+        wanted = debt if amount is None else min(amount, debt)
+        pay_amount = min(wanted, int(account["coins"]))
+        if pay_amount <= 0:
+            await interaction.response.send_message(
+                f"Você não tem moedas para pagar. Dívida atual: {coin_label(config, debt)}.",
+                ephemeral=True,
+            )
+            return
+        account["coins"] = int(account["coins"]) - pay_amount
+        account["debt"] = debt - pay_amount
+        self.mark_dirty()
+        self.save()
+        remaining = int(account["debt"])
+        if remaining <= 0:
+            await interaction.response.send_message(
+                f"✅ Empréstimo quitado! Você pagou {coin_label(config, pay_amount)}."
+            )
+        else:
+            await interaction.response.send_message(
+                f"Você pagou {coin_label(config, pay_amount)}. "
+                f"Dívida restante: {coin_label(config, remaining)} · "
+                f"Saldo: {coin_label(config, int(account['coins']))}."
+            )
+
+    @app_commands.command(name="banco", description="Veja as regras do banco e sua dívida.")
+    async def bank(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            return
+        config = self.config(interaction.guild.id)
+        account = self.account(interaction.guild.id, interaction.user.id)
+        coins = int(account["coins"])
+        debt = int(account.get("debt", 0))
+        net = coins - debt
+        embed = discord.Embed(
+            title="🏦 Banco King XF",
+            color=discord.Color.red() if net < 0 else discord.Color.blurple(),
+        )
+        embed.add_field(name="Empréstimo máximo", value=coin_label(config, int(config["loan_max"])), inline=True)
+        embed.add_field(name="Limite de dívida", value=coin_label(config, int(config["debt_cap"])), inline=True)
+        embed.add_field(name="Cooldown", value=f"{int(config['loan_cooldown'])}s", inline=True)
+        embed.add_field(name="Seu saldo", value=coin_label(config, coins), inline=True)
+        embed.add_field(name="Sua dívida", value=coin_label(config, debt), inline=True)
+        embed.add_field(name="Saldo líquido", value=coin_label(config, net), inline=True)
+        embed.description = (
+            "`/emprestimo` — pegue moedas emprestadas\n"
+            "`/pagaremprestimo` — pague a dívida\n"
+            "`/pagar` — transfira moedas para outro membro"
+        )
+        await interaction.response.send_message(embed=embed)
 
 
 async def setup(bot: commands.Bot) -> None:

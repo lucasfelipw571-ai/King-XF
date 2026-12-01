@@ -546,6 +546,8 @@ def make_dashboard_embed(guild: discord.Guild | None) -> discord.Embed:
             "`/ecodashboard` — configure ganhos, chances e loja\n"
             "`/work`, `/mine`, `/fish`, `/daily` — ganhe moedas\n"
             "`/wallet`, `/ecoranking`, `/inventory`, `/shop`, `/buy`\n"
+            "`/pagar` — transfira moedas entre membros\n"
+            "`/emprestimo`, `/pagaremprestimo`, `/banco` — empréstimos do banco\n"
             "`/coinflip`, `/dice`, `/slots`, `/casino` — apostas com a moeda do servidor"
         ),
         inline=False,
@@ -624,6 +626,8 @@ class DashboardView(discord.ui.View):
             "• `/embededitor` — crie e publique embeds revisados.\n"
             "• `/gamdashboard` — configure XP e cargos por nível; `/missions`, `/ranking`, `/ship` e `/profile` são comandos de membros.\n"
             "• `/ecodashboard` — configure mínimos, cooldowns, chances, nome/emoji da moeda, cassino e loja; `/work`, `/mine`, `/fish`, `/daily`, `/wallet`, `/ecoranking`, `/inventory`, `/shop` e `/buy` são comandos de membros.\n"
+            "• `/pagar` — transfira moedas para outro membro.\n"
+            "• `/emprestimo`, `/pagaremprestimo` e `/banco` — peça empréstimo ao banco, pague a dívida e veja as regras; dívida pode deixar o saldo líquido negativo.\n"
             "• `/coinflip`, `/dice`, `/slots` e `/casino` — apostas e estatísticas do cassino.\n"
             "• `/preventpanel` — configure spam, raid, links, palavras e lockdown; `/modstats`, `/modcases`, `/modlock` e `/modunlock` dão o resto.\n"
             "• `/memberinfo`, `/roleinfo`, `/serverinfo` e `/avatar` — consulte informações do servidor.\n"
