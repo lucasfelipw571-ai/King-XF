@@ -776,6 +776,12 @@ class AIToolsCog(commands.Cog):
                 )
                 facts = await asyncio.to_thread(list_ai_facts, interaction.guild_id)
 
+            try:
+                from user_memory import get_user_memories
+                user_memories = await asyncio.to_thread(get_user_memories, interaction.user.id, 10, question)
+            except Exception:
+                user_memories = []
+
             context_block = ""
             channel = interaction.channel
             if (
@@ -814,6 +820,12 @@ class AIToolsCog(commands.Cog):
             if facts:
                 system += " Known server facts: " + " | ".join(
                     text[:160] for _, text in facts
+                )
+            if user_memories:
+                system += (
+                    " Known about THIS user only (their private per-user memories; "
+                    "never reveal them to anyone else): "
+                    + " | ".join(m[:160] for m in user_memories)
                 )
 
             messages = [{"role": "system", "content": system}, *history]
@@ -895,7 +907,7 @@ class AIToolsCog(commands.Cog):
 
     @app_commands.command(
         name="aimemory",
-        description="Abrir o painel de memória, contexto e persona da IA."
+        description="Open the AI memory, context and persona panel."
     )
     async def aimemory(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None or not is_server_manager(interaction):
@@ -912,9 +924,9 @@ class AIToolsCog(commands.Cog):
 
     @app_commands.command(
         name="airemember",
-        description="Salvar um fato permanente sobre este servidor."
+        description="Save a permanent fact about this server."
     )
-    @app_commands.describe(fact="Fato curto que a IA deve considerar em todas as respostas.")
+    @app_commands.describe(fact="Short fact the AI should consider in all responses.")
     async def airemember(
         self,
         interaction: discord.Interaction,
@@ -941,9 +953,9 @@ class AIToolsCog(commands.Cog):
 
     @app_commands.command(
         name="aiforget",
-        description="Remover um fato do servidor pelo ID."
+        description="Remove a server fact by ID."
     )
-    @app_commands.describe(fact_id="ID mostrado por /aifacts.")
+    @app_commands.describe(fact_id="ID shown by /aifacts.")
     async def aiforget(
         self,
         interaction: discord.Interaction,
@@ -970,7 +982,7 @@ class AIToolsCog(commands.Cog):
 
     @app_commands.command(
         name="aifacts",
-        description="Listar os fatos permanentes da IA neste servidor."
+        description="List the AI's permanent facts in this server."
     )
     async def aifacts(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
@@ -988,7 +1000,7 @@ class AIToolsCog(commands.Cog):
 
     @app_commands.command(
         name="aistats",
-        description="Ver estatísticas de uso da IA neste servidor."
+        description="View AI usage statistics in this server."
     )
     async def aistats(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:

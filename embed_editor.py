@@ -105,7 +105,7 @@ class EmbedEditorCog(commands.Cog):
             return
         embed = discord.Embed(
             title="Editor de embeds",
-            description="Personalize o título, a descrição, a cor e a imagem. Revise a prévia antes de publicar.",
+            description="Customize title, description, color and image. Review the preview before publishing.",
             color=discord.Color.blurple(),
         )
         await interaction.response.send_message(embed=embed, view=EmbedEditorView(interaction.channel, interaction.guild_id), ephemeral=True)

@@ -1,8 +1,9 @@
-"""Economia do King XF: moedas, trabalho, mineração, pesca, daily e loja."""
+"""King XF economy: coins, work, mining, fishing, daily and shop."""
 
 import asyncio
 import json
 import random
+import re
 import time
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -24,7 +25,7 @@ ORE_NAMES = ("carvao", "ferro", "bronze", "prata", "ouro", "diamante")
 FISH_NAMES = ("tuvira", "carpa", "salmao", "atum", "tubarao", "peixe_lua")
 
 ORE_LABELS = {
-    "carvao": "Carvão",
+    "carvao": "Coal",
     "ferro": "Ferro",
     "bronze": "Bronze",
     "prata": "Prata",
@@ -34,24 +35,26 @@ ORE_LABELS = {
 FISH_LABELS = {
     "tuvira": "Tuvira",
     "carpa": "Carpa",
-    "salmao": "Salmão",
+    "salmao": "Salmon",
     "atum": "Atum",
-    "tubarao": "Tubarão",
+    "tubarao": "Shark",
     "peixe_lua": "Peixe-lua",
 }
 ORE_MULTIPLIERS = {"carvao": 1, "ferro": 2, "bronze": 3, "prata": 5, "ouro": 8, "diamante": 15}
 FISH_MULTIPLIERS = {"tuvira": 1, "carpa": 2, "salmao": 3, "atum": 5, "tubarao": 8, "peixe_lua": 15}
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "coin_name": "moedas",
+    "coin_name": "coins",
     "coin_emoji": "🪙",
     "casino_min_bet": 10,
     "casino_max_bet": 1000,
     "casino_cooldown": 5,
-    "coinflip_payout": 2,
-    "dice_payout": 6,
-    "slots_triple_payout": 25,
-    "slots_pair_payout": 3,
+    "dice_min_bet": 10,
+    "dice_max_bet": 1000,
+    "dice_cooldown": 5,
+    "dice_payout_below7": 2,
+    "dice_payout_seven": 5,
+    "dice_payout_above7": 2,
     "work_min": 25,
     "work_max": 80,
     "mine_min": 20,
@@ -103,6 +106,7 @@ def new_account() -> dict:
         "fish_at": 0,
         "loan_at": 0,
         "casino_at": 0,
+        "dice_at": 0,
         "casino_bets": 0,
         "casino_wins": 0,
         "casino_losses": 0,
@@ -150,14 +154,10 @@ def format_rate_map(rates: dict[str, int], labels: dict[str, str]) -> str:
 
 
 def coin_label(config: dict[str, Any], amount: int, *, short: bool = False) -> str:
-    name = str(config.get("coin_name") or "moedas")
+    name = str(config.get("coin_name") or "coins")
     emoji = str(config.get("coin_emoji") or "🪙")
     value = f"{int(amount):,}"
     return f"{emoji} {value}" if short else f"{emoji} {value} {name}"
-
-
-SLOT_SYMBOLS = ("🍒", "🍋", "🔔", "💎", "7️⃣")
-SLOT_WEIGHTS = (35, 27, 20, 12, 6)
 
 
 def weighted_pick(rates: dict[str, int]) -> str:
@@ -170,12 +170,12 @@ def weighted_pick(rates: dict[str, int]) -> str:
     return next(reversed(rates))
 
 
-class CoreModal(discord.ui.Modal, title="Valores mínimos e máximos"):
-    work_min = discord.ui.TextInput(label="Mínimo /work", max_length=7)
-    work_max = discord.ui.TextInput(label="Máximo /work", max_length=7)
-    mine_min = discord.ui.TextInput(label="Mínimo /mine", max_length=7)
-    mine_max = discord.ui.TextInput(label="Máximo /mine", max_length=7)
-    fish_min = discord.ui.TextInput(label="Mínimo /fish", max_length=7)
+class CoreModal(discord.ui.Modal, title="Minimum and maximum values"):
+    work_min = discord.ui.TextInput(label="Minimum /work", max_length=7)
+    work_max = discord.ui.TextInput(label="Maximum /work", max_length=7)
+    mine_min = discord.ui.TextInput(label="Minimum /mine", max_length=7)
+    mine_max = discord.ui.TextInput(label="Maximum /mine", max_length=7)
+    fish_min = discord.ui.TextInput(label="Minimum /fish", max_length=7)
 
     def __init__(self, cog: "EconomyCog", guild_id: int):
         super().__init__()
@@ -203,20 +203,20 @@ class CoreModal(discord.ui.Modal, title="Valores mínimos e máximos"):
                 raise ValueError
         except ValueError:
             await interaction.response.send_message(
-                "Use inteiros de 1 a 1.000.000.000. Mínimo não pode passar do máximo.",
+                "Use integers from 1 to 1,000,000,000. Minimum cannot exceed maximum.",
                 ephemeral=True,
             )
             return
         self.cog.config(self.guild_id).update(values)
         self.cog.save()
-        await interaction.response.send_message("Valores de trabalho, mineração e pesca salvos.", ephemeral=True)
+        await interaction.response.send_message("Work, mining and fishing values saved.", ephemeral=True)
 
 
-class RewardsModal(discord.ui.Modal, title="Faixas e diária"):
-    fish_max = discord.ui.TextInput(label="Máximo /fish", max_length=7)
-    daily_min = discord.ui.TextInput(label="Moedas base do /daily", max_length=7)
-    daily_streak_bonus = discord.ui.TextInput(label="Bônus por sequência", max_length=7)
-    daily_streak_cap = discord.ui.TextInput(label="Limite do bônus", max_length=4)
+class RewardsModal(discord.ui.Modal, title="Ranges and daily"):
+    fish_max = discord.ui.TextInput(label="Maximum /fish", max_length=7)
+    daily_min = discord.ui.TextInput(label="Base coins for /daily", max_length=7)
+    daily_streak_bonus = discord.ui.TextInput(label="Streak bonus", max_length=7)
+    daily_streak_cap = discord.ui.TextInput(label="Bonus cap", max_length=4)
 
     def __init__(self, cog: "EconomyCog", guild_id: int):
         super().__init__()
@@ -245,19 +245,19 @@ class RewardsModal(discord.ui.Modal, title="Faixas e diária"):
                 raise ValueError
         except ValueError:
             await interaction.response.send_message(
-                "Valores inválidos. Máximo da pesca precisa ser maior que o mínimo.",
+                "Invalid values. Fishing maximum must be greater than minimum.",
                 ephemeral=True,
             )
             return
         self.cog.config(self.guild_id).update(values)
         self.cog.save()
-        await interaction.response.send_message("Faixas e diária salvas.", ephemeral=True)
+        await interaction.response.send_message("Ranges and daily saved.", ephemeral=True)
 
 
 class CooldownModal(discord.ui.Modal, title="Cooldowns"):
-    work_cooldown = discord.ui.TextInput(label="/work em segundos", max_length=5)
-    mine_cooldown = discord.ui.TextInput(label="/mine em segundos", max_length=5)
-    fish_cooldown = discord.ui.TextInput(label="/fish em segundos", max_length=5)
+    work_cooldown = discord.ui.TextInput(label="/work in seconds", max_length=5)
+    mine_cooldown = discord.ui.TextInput(label="/mine in seconds", max_length=5)
+    fish_cooldown = discord.ui.TextInput(label="/fish in seconds", max_length=5)
 
     def __init__(self, cog: "EconomyCog", guild_id: int):
         super().__init__()
@@ -278,16 +278,16 @@ class CooldownModal(discord.ui.Modal, title="Cooldowns"):
             if any(value < 0 or value > 86400 for value in values.values()):
                 raise ValueError
         except ValueError:
-            await interaction.response.send_message("Use de 0 a 86400 segundos.", ephemeral=True)
+            await interaction.response.send_message("Use 0 to 86400 seconds.", ephemeral=True)
             return
         self.cog.config(self.guild_id).update(values)
         self.cog.save()
-        await interaction.response.send_message("Cooldowns salvos.", ephemeral=True)
+        await interaction.response.send_message("Cooldowns saved.", ephemeral=True)
 
 
-class OreRatesModal(discord.ui.Modal, title="Chances dos minérios"):
+class OreRatesModal(discord.ui.Modal, title="Ore chances"):
     rates = discord.ui.TextInput(
-        label="mineral:porcentagem",
+        label="ore:percent",
         placeholder="carvao:45, ferro:25, bronze:15, prata:9, ouro:5, diamante:1",
         style=discord.TextStyle.paragraph,
         max_length=300,
@@ -305,17 +305,17 @@ class OreRatesModal(discord.ui.Modal, title="Chances dos minérios"):
             parsed = parse_rate_map(self.rates.value, ORE_NAMES)
         except ValueError:
             await interaction.response.send_message(
-                "Use os seis minérios com nomes em minúsculas e total 100%.", ephemeral=True
+                "Use all six ores in lowercase with total 100%.", ephemeral=True
             )
             return
         self.cog.config(self.guild_id)["ore_rates"] = parsed
         self.cog.save()
-        await interaction.response.send_message("Chances dos minérios salvas.", ephemeral=True)
+        await interaction.response.send_message("Ore chances saved.", ephemeral=True)
 
 
-class FishRatesModal(discord.ui.Modal, title="Chances dos peixes"):
+class FishRatesModal(discord.ui.Modal, title="Fish chances"):
     rates = discord.ui.TextInput(
-        label="peixe:porcentagem",
+        label="fish:percent",
         placeholder="tuvira:40, carpa:25, salmao:15, atum:10, tubarao:7, peixe_lua:3",
         style=discord.TextStyle.paragraph,
         max_length=300,
@@ -333,20 +333,20 @@ class FishRatesModal(discord.ui.Modal, title="Chances dos peixes"):
             parsed = parse_rate_map(self.rates.value, FISH_NAMES)
         except ValueError:
             await interaction.response.send_message(
-                "Use os seis peixes com nomes em minúsculas e total 100%.", ephemeral=True
+                "Use all six fish in lowercase with total 100%.", ephemeral=True
             )
             return
         self.cog.config(self.guild_id)["fish_rates"] = parsed
         self.cog.save()
-        await interaction.response.send_message("Chances dos peixes salvas.", ephemeral=True)
+        await interaction.response.send_message("Fish chances saved.", ephemeral=True)
 
 
-class ProductModal(discord.ui.Modal, title="Adicionar produto"):
-    name = discord.ui.TextInput(label="Nome do produto", max_length=60)
-    price = discord.ui.TextInput(label="Preço em moedas", max_length=9)
-    kind = discord.ui.TextInput(label="Tipo (cargo ou item)", max_length=10)
-    role_id = discord.ui.TextInput(label="ID do cargo", required=False, max_length=20)
-    description = discord.ui.TextInput(label="Descrição", required=False, max_length=100)
+class ProductModal(discord.ui.Modal, title="Add product"):
+    name = discord.ui.TextInput(label="Product name", max_length=60)
+    price = discord.ui.TextInput(label="Price in coins", max_length=9)
+    kind = discord.ui.TextInput(label="Type (role or item)", max_length=10)
+    role_id = discord.ui.TextInput(label="Role ID", required=False, max_length=20)
+    description = discord.ui.TextInput(label="Description", required=False, max_length=100)
 
     def __init__(self, cog: "EconomyCog", guild_id: int):
         super().__init__()
@@ -360,25 +360,25 @@ class ProductModal(discord.ui.Modal, title="Adicionar produto"):
             if not 1 <= price <= MAX_BALANCE:
                 raise ValueError
         except ValueError:
-            await interaction.response.send_message("Preço inválido.", ephemeral=True)
+            await interaction.response.send_message("Invalid price.", ephemeral=True)
             return
         kind = self.kind.value.strip().lower()
         if kind not in ("cargo", "item"):
-            await interaction.response.send_message("Tipo inválido. Use `cargo` ou `item`.", ephemeral=True)
+            await interaction.response.send_message("Invalid type. Use `cargo` or `item`.", ephemeral=True)
             return
         role_id = 0
         if kind == "cargo":
             raw = self.role_id.value.strip()
             if not raw.isdigit():
-                await interaction.response.send_message("Informe o ID do cargo.", ephemeral=True)
+                await interaction.response.send_message("Informe o Role ID.", ephemeral=True)
                 return
             role_id = int(raw)
             if interaction.guild is None or interaction.guild.get_role(role_id) is None:
-                await interaction.response.send_message("Cargo não encontrado neste servidor.", ephemeral=True)
+                await interaction.response.send_message("Role not found in this server.", ephemeral=True)
                 return
         products = self.cog.config(self.guild_id)["shop"]
         if len(products) >= 12:
-            await interaction.response.send_message("Limite de 12 produtos atingido.", ephemeral=True)
+            await interaction.response.send_message("12-product limit reached.", ephemeral=True)
             return
         products.append(
             {
@@ -391,11 +391,11 @@ class ProductModal(discord.ui.Modal, title="Adicionar produto"):
             }
         )
         self.cog.save()
-        await interaction.response.send_message("Produto adicionado à loja.", ephemeral=True)
+        await interaction.response.send_message("Product added to shop.", ephemeral=True)
 
 
-class RemoveProductModal(discord.ui.Modal, title="Remover produto"):
-    product_id = discord.ui.TextInput(label="ID do produto", max_length=4)
+class RemoveProductModal(discord.ui.Modal, title="Remove product"):
+    product_id = discord.ui.TextInput(label="Product ID", max_length=4)
 
     def __init__(self, cog: "EconomyCog", guild_id: int):
         super().__init__()
@@ -404,22 +404,22 @@ class RemoveProductModal(discord.ui.Modal, title="Remover produto"):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if not self.product_id.value.strip().isdigit():
-            await interaction.response.send_message("ID inválido.", ephemeral=True)
+            await interaction.response.send_message("Invalid ID.", ephemeral=True)
             return
         wanted = int(self.product_id.value.strip())
         products = self.cog.config(self.guild_id)["shop"]
         before = len(products)
         products[:] = [product for product in products if int(product["id"]) != wanted]
         if len(products) == before:
-            await interaction.response.send_message("Produto não encontrado.", ephemeral=True)
+            await interaction.response.send_message("Product not found.", ephemeral=True)
             return
         self.cog.save()
-        await interaction.response.send_message("Produto removido.", ephemeral=True)
+        await interaction.response.send_message("Product removed.", ephemeral=True)
 
 
-class CoinModal(discord.ui.Modal, title="Personalizar moeda"):
-    coin_name = discord.ui.TextInput(label="Nome da moeda", max_length=24)
-    coin_emoji = discord.ui.TextInput(label="Emoji da moeda", max_length=32)
+class CoinModal(discord.ui.Modal, title="Customize coin"):
+    coin_name = discord.ui.TextInput(label="Coin name", max_length=24)
+    coin_emoji = discord.ui.TextInput(label="Coin emoji", max_length=32)
 
     def __init__(self, cog: "EconomyCog", guild_id: int):
         super().__init__()
@@ -433,90 +433,89 @@ class CoinModal(discord.ui.Modal, title="Personalizar moeda"):
         name = self.coin_name.value.strip()
         emoji = self.coin_emoji.value.strip()
         if not (2 <= len(name) <= 24) or not (1 <= len(emoji) <= 32):
-            await interaction.response.send_message("Nome inválido.", ephemeral=True)
+            await interaction.response.send_message("Invalid name.", ephemeral=True)
             return
         config = self.cog.config(self.guild_id)
         config["coin_name"] = name
         config["coin_emoji"] = emoji
         self.cog.save()
         await interaction.response.send_message(
-            f"Moeda definida como {coin_label(config, 1)}.", ephemeral=True
+            f"Coin set to {coin_label(config, 1)}.", ephemeral=True
         )
 
 
-class CasinoModal(discord.ui.Modal, title="Configurar cassino"):
-    casino_min_bet = discord.ui.TextInput(label="Aposta mínima", max_length=9)
-    casino_max_bet = discord.ui.TextInput(label="Aposta máxima", max_length=9)
-    casino_cooldown = discord.ui.TextInput(label="Cooldown em segundos", max_length=5)
-    coinflip_payout = discord.ui.TextInput(label="Pagamento /coinflip", max_length=3)
-    dice_payout = discord.ui.TextInput(label="Pagamento /dice", max_length=3)
+def parse_member_id(guild: discord.Guild, raw: str) -> int | None:
+    raw = raw.strip()
+    mention = re.fullmatch(r"<@!?(\d+)>", raw)
+    if mention:
+        return int(mention.group(1))
+    return int(raw) if raw.isdigit() else None
 
-    def __init__(self, cog: "EconomyCog", guild_id: int):
-        super().__init__()
+
+class AdminCoinModal(discord.ui.Modal):
+    """Admin: give or take coins from a member's account."""
+
+    def __init__(self, cog: "EconomyCog", guild_id: int, mode: str):
+        self.mode = mode
+        title = "Dar moedas" if mode == "give" else "Tirar moedas"
+        super().__init__(title=title)
         self.cog = cog
         self.guild_id = guild_id
-        config = cog.config(guild_id)
-        self.casino_min_bet.default = str(config["casino_min_bet"])
-        self.casino_max_bet.default = str(config["casino_max_bet"])
-        self.casino_cooldown.default = str(config["casino_cooldown"])
-        self.coinflip_payout.default = str(config["coinflip_payout"])
-        self.dice_payout.default = str(config["dice_payout"])
+        self.member_input = discord.ui.TextInput(label="ID ou menção do membro", max_length=40)
+        self.amount_input = discord.ui.TextInput(label="Quantidade", max_length=9)
+        self.add_item(self.member_input)
+        self.add_item(self.amount_input)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        try:
-            values = {
-                "casino_min_bet": int(self.casino_min_bet.value),
-                "casino_max_bet": int(self.casino_max_bet.value),
-                "casino_cooldown": int(self.casino_cooldown.value),
-                "coinflip_payout": int(self.coinflip_payout.value),
-                "dice_payout": int(self.dice_payout.value),
-            }
-            if not (
-                1 <= values["casino_min_bet"] <= values["casino_max_bet"] <= MAX_BALANCE
-                and 0 <= values["casino_cooldown"] <= 86400
-                and 2 <= values["coinflip_payout"] <= 100
-                and 2 <= values["dice_payout"] <= 100
-            ):
-                raise ValueError
-        except ValueError:
-            await interaction.response.send_message(
-                "Use aposta mínima ≥1, máxima ≥mínima, cooldown 0-86400s e pagamentos 2-100.",
-                ephemeral=True,
-            )
+        if not is_server_manager(interaction):
+            await interaction.response.send_message("Only server managers can adjust coins.", ephemeral=True)
             return
-        self.cog.config(self.guild_id).update(values)
-        self.cog.save()
-        await interaction.response.send_message("Cassino configurado.", ephemeral=True)
-
-
-class SlotsModal(discord.ui.Modal, title="Configurar /slots"):
-    slots_triple_payout = discord.ui.TextInput(label="Pagamento 3 iguais", max_length=3)
-    slots_pair_payout = discord.ui.TextInput(label="Pagamento 2 iguais", max_length=3)
-
-    def __init__(self, cog: "EconomyCog", guild_id: int):
-        super().__init__()
-        self.cog = cog
-        self.guild_id = guild_id
-        config = cog.config(guild_id)
-        self.slots_triple_payout.default = str(config["slots_triple_payout"])
-        self.slots_pair_payout.default = str(config["slots_pair_payout"])
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        try:
-            triple = int(self.slots_triple_payout.value)
-            pair = int(self.slots_pair_payout.value)
-            if not (2 <= pair < triple <= 100):
-                raise ValueError
-        except ValueError:
-            await interaction.response.send_message(
-                "Use pagamentos de 2 a 100, com 3 iguais maior que 2 iguais.", ephemeral=True
-            )
+        guild = interaction.guild
+        if guild is None:
+            await interaction.response.send_message("Use this inside a server.", ephemeral=True)
             return
-        self.cog.config(self.guild_id).update(
-            {"slots_triple_payout": triple, "slots_pair_payout": pair}
-        )
-        self.cog.save()
-        await interaction.response.send_message("Pagamentos de /slots salvos.", ephemeral=True)
+        member_id = parse_member_id(guild, self.member_input.value)
+        if member_id is None:
+            await interaction.response.send_message("Invalid member ID or mention.", ephemeral=True)
+            return
+        member = guild.get_member(member_id)
+        if member is None:
+            try:
+                member = await guild.fetch_member(member_id)
+            except (discord.NotFound, discord.HTTPException):
+                member = None
+        if member is None:
+            await interaction.response.send_message("Member not found in this server.", ephemeral=True)
+            return
+        raw_amount = self.amount_input.value.strip()
+        if not raw_amount.isdigit():
+            await interaction.response.send_message("Amount must be a positive integer.", ephemeral=True)
+            return
+        amount = int(raw_amount)
+        if amount <= 0 or amount > MAX_BALANCE:
+            await interaction.response.send_message(f"Amount must be 1 to {MAX_BALANCE}.", ephemeral=True)
+            return
+        config = self.cog.config(guild.id)
+        account = self.cog.account(guild.id, member.id)
+        if self.mode == "give":
+            granted = self.cog.add_coins(account, amount)
+            self.cog.save()
+            await interaction.response.send_message(
+                f"Gave **{coin_label(config, granted)}** to {member.mention}. "
+                f"New balance: {coin_label(config, int(account['coins']))}.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        else:
+            before = int(account["coins"])
+            account["coins"] = max(0, before - amount)
+            removed = before - int(account["coins"])
+            self.cog.mark_dirty()
+            self.cog.save()
+            await interaction.response.send_message(
+                f"Removed **{coin_label(config, removed)}** from {member.mention}. "
+                f"New balance: {coin_label(config, int(account['coins']))}.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
 
 
 class EconomyDashboard(discord.ui.View):
@@ -532,12 +531,12 @@ class EconomyDashboard(discord.ui.View):
             return False
         return True
 
-    @discord.ui.button(label="Mínimos", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="Minimums", style=discord.ButtonStyle.primary, row=0)
     async def core(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if await self.manager(interaction):
             await interaction.response.send_modal(CoreModal(self.cog, self.guild_id))
 
-    @discord.ui.button(label="Diária", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="Daily", style=discord.ButtonStyle.primary, row=0)
     async def rewards(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if await self.manager(interaction):
             await interaction.response.send_modal(RewardsModal(self.cog, self.guild_id))
@@ -547,12 +546,12 @@ class EconomyDashboard(discord.ui.View):
         if await self.manager(interaction):
             await interaction.response.send_modal(CooldownModal(self.cog, self.guild_id))
 
-    @discord.ui.button(label="Minérios", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="Ores", style=discord.ButtonStyle.secondary, row=1)
     async def ores(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if await self.manager(interaction):
             await interaction.response.send_modal(OreRatesModal(self.cog, self.guild_id))
 
-    @discord.ui.button(label="Peixes", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="Fish", style=discord.ButtonStyle.secondary, row=1)
     async def fish(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if await self.manager(interaction):
             await interaction.response.send_modal(FishRatesModal(self.cog, self.guild_id))
@@ -567,20 +566,10 @@ class EconomyDashboard(discord.ui.View):
         if await self.manager(interaction):
             await interaction.response.send_modal(RemoveProductModal(self.cog, self.guild_id))
 
-    @discord.ui.button(label="Moeda", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="Coin", style=discord.ButtonStyle.primary, row=3)
     async def coin(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if await self.manager(interaction):
             await interaction.response.send_modal(CoinModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Cassino", style=discord.ButtonStyle.primary, row=3)
-    async def casino(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(CasinoModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Slots", style=discord.ButtonStyle.secondary, row=3)
-    async def slots(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(SlotsModal(self.cog, self.guild_id))
 
     @discord.ui.button(label="Atualizar", style=discord.ButtonStyle.secondary, row=2)
     async def refresh(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -588,6 +577,16 @@ class EconomyDashboard(discord.ui.View):
             embed=self.cog.dashboard_embed(self.guild_id),
             view=EconomyDashboard(self.cog, self.guild_id),
         )
+
+    @discord.ui.button(label="Dar moedas", style=discord.ButtonStyle.success, row=4)
+    async def admin_give(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if await self.manager(interaction):
+            await interaction.response.send_modal(AdminCoinModal(self.cog, self.guild_id, "give"))
+
+    @discord.ui.button(label="Tirar moedas", style=discord.ButtonStyle.danger, row=4)
+    async def admin_take(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if await self.manager(interaction):
+            await interaction.response.send_modal(AdminCoinModal(self.cog, self.guild_id, "take"))
 
 
 class ShopView(discord.ui.View):
@@ -616,6 +615,7 @@ class ShopView(discord.ui.View):
 
 
 class EconomyCog(commands.Cog):
+    casino = app_commands.Group(name="casino", description="Jogue dados e aposte no total.")
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.data = load_store()
@@ -655,7 +655,8 @@ class EconomyCog(commands.Cog):
             config["shop"] = []
         for key in (
             "casino_min_bet", "casino_max_bet", "casino_cooldown",
-            "coinflip_payout", "dice_payout", "slots_triple_payout", "slots_pair_payout",
+            "dice_min_bet", "dice_max_bet", "dice_cooldown",
+            "dice_payout_below7", "dice_payout_seven", "dice_payout_above7",
             "loan_max", "loan_cooldown", "debt_cap",
         ):
             try:
@@ -678,7 +679,7 @@ class EconomyCog(commands.Cog):
                 account[key] = {}
             for name, amount in new_account()[key].items():
                 account[key].setdefault(name, deepcopy(amount))
-        for key in ("casino_at", "casino_bets", "casino_wins", "casino_losses", "casino_profit", "debt", "loan_at"):
+        for key in ("casino_at", "casino_bets", "casino_wins", "casino_losses", "casino_profit", "debt", "loan_at", "dice_at"):
             try:
                 account[key] = int(account[key])
             except (TypeError, ValueError):
@@ -720,33 +721,33 @@ class EconomyCog(commands.Cog):
 
     def dashboard_embed(self, guild_id: int) -> discord.Embed:
         config = self.config(guild_id)
-        embed = discord.Embed(title="Painel da economia King XF", color=discord.Color.gold())
-        embed.description = "Configure todos os valores mínimos, chances, moeda, cassino e produtos da loja."
+        embed = discord.Embed(title="King XF economy panel", color=discord.Color.gold())
+        embed.description = "Configure all minimums, chances, coin, dice and shop products."
         embed.add_field(
-            name="Moeda",
+            name="Coin",
             value=f"{config['coin_emoji']} `{config['coin_name']}`",
             inline=True,
         )
         embed.add_field(
-            name="Cassino",
+            name="Dice",
             value=(
-                f"Aposta: {coin_label(config, int(config['casino_min_bet']))} a "
-                f"{coin_label(config, int(config['casino_max_bet']))}\n"
-                f"Cooldown: {int(config['casino_cooldown'])}s · "
-                f"coinflip ×{int(config['coinflip_payout'])} · dados ×{int(config['dice_payout'])}\n"
-                f"slots: 3 iguais ×{int(config['slots_triple_payout'])} · "
-                f"2 iguais ×{int(config['slots_pair_payout'])}"
+                f"Bet: {coin_label(config, int(config['dice_min_bet']))} a "
+                f"{coin_label(config, int(config['dice_max_bet']))}\n"
+                f"Cooldown: {int(config['dice_cooldown'])}s · "
+                f"below 7 ×{int(config['dice_payout_below7'])} · "
+                f"exactly 7 ×{int(config['dice_payout_seven'])} · "
+                f"above 7 ×{int(config['dice_payout_above7'])}"
             ),
             inline=False,
         )
         embed.add_field(
-            name="Ganhos",
+            name="Earnings",
             value=(
                 f"/work: {config['work_min']}–{config['work_max']}\n"
                 f"/mine: {config['mine_min']}–{config['mine_max']}\n"
                 f"/fish: {config['fish_min']}–{config['fish_max']}\n"
-                f"/daily: {config['daily_min']} + {config['daily_streak_bonus']} por sequência "
-                f"(máx. {config['daily_streak_cap']})"
+                f"/daily: {config['daily_min']} + {config['daily_streak_bonus']} per streak "
+                f"(max. {config['daily_streak_cap']})"
             ),
             inline=False,
         )
@@ -758,8 +759,8 @@ class EconomyCog(commands.Cog):
             ),
             inline=False,
         )
-        embed.add_field(name="Minérios", value=format_rate_map(config["ore_rates"], ORE_LABELS), inline=False)
-        embed.add_field(name="Peixes", value=format_rate_map(config["fish_rates"], FISH_LABELS), inline=False)
+        embed.add_field(name="Ores", value=format_rate_map(config["ore_rates"], ORE_LABELS), inline=False)
+        embed.add_field(name="Fish", value=format_rate_map(config["fish_rates"], FISH_LABELS), inline=False)
         products = config["shop"]
         product_lines = [
             f"`{product['id']}` {product['name']} — {coin_label(config, int(product['price']))}"
@@ -767,10 +768,10 @@ class EconomyCog(commands.Cog):
         ]
         embed.add_field(
             name="Loja",
-            value="\n".join(product_lines) if product_lines else "Nenhum produto cadastrado.",
+            value="\n".join(product_lines) if product_lines else "No products registered.",
             inline=False,
         )
-        embed.set_footer(text="King XF • painel renovado")
+        embed.set_footer(text="King XF • renewed panel")
         embed.timestamp = discord.utils.utcnow()
         return embed
 
@@ -781,21 +782,21 @@ class EconomyCog(commands.Cog):
         debt = int(account.get("debt", 0))
         net = coins - debt
         color = discord.Color.red() if net < 0 else discord.Color.gold()
-        embed = discord.Embed(title=f"Carteira de {user.display_name}", color=color)
+        embed = discord.Embed(title=f"Wallet of {user.display_name}", color=color)
         embed.set_thumbnail(url=user.display_avatar.url)
-        embed.add_field(name="Saldo", value=coin_label(config, coins), inline=True)
-        embed.add_field(name="Total ganho", value=coin_label(config, int(account['lifetime_coins'])), inline=True)
-        embed.add_field(name="Sequência", value=f"{int(account['streak'])} dia(s)", inline=True)
-        embed.add_field(name="Dívida com o banco", value=coin_label(config, debt), inline=True)
-        embed.add_field(name="Saldo líquido", value=coin_label(config, net), inline=True)
+        embed.add_field(name="Balance", value=coin_label(config, coins), inline=True)
+        embed.add_field(name="Total earned", value=coin_label(config, int(account['lifetime_coins'])), inline=True)
+        embed.add_field(name="Streak", value=f"{int(account['streak'])} day(s)", inline=True)
+        embed.add_field(name="Bank debt", value=coin_label(config, debt), inline=True)
+        embed.add_field(name="Net balance", value=coin_label(config, net), inline=True)
         if net < 0:
-            embed.set_footer(text="Saldo negativo: pague o empréstimo para voltar ao positivo.")
+            embed.set_footer(text="Negative balance: pay your loan to return to positive.")
         return embed
 
-    @app_commands.command(name="ecodashboard", description="Configure a economia, os ganhos e a loja.")
+    @app_commands.command(name="ecodashboard", description="Configure the economy, earnings and shop.")
     async def ecodashboard(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None or not is_server_manager(interaction):
-            await interaction.response.send_message("Você precisa de Gerenciar Servidor para abrir este painel.", ephemeral=True)
+            await interaction.response.send_message("You need Manage Server to open this panel.", ephemeral=True)
             return
         await interaction.response.send_message(
             embed=self.dashboard_embed(interaction.guild.id),
@@ -803,35 +804,35 @@ class EconomyCog(commands.Cog):
             ephemeral=True,
         )
 
-    @app_commands.command(name="work", description="Trabalhe e ganhe moedas do servidor.")
+    @app_commands.command(name="work", description="Work and earn server coins.")
     async def work(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
         account = self.account(interaction.guild.id, interaction.user.id)
         remaining = self.cooldown_remaining(account, "work_at", config["work_cooldown"])
         if remaining:
-            await interaction.response.send_message(f"Volte em {remaining}s para trabalhar de novo.", ephemeral=True)
+            await interaction.response.send_message(f"Come back in {remaining}s to work again.", ephemeral=True)
             return
         reward = random.randint(int(config["work_min"]), int(config["work_max"]))
         granted = self.add_coins(account, reward)
         self.mark_now(account, "work_at")
         self.save()
         await interaction.response.send_message(
-            f"Você trabalhou e ganhou **{coin_label(config, granted)}**."
+            f"You worked and earned **{coin_label(config, granted)}**."
         )
 
-    @app_commands.command(name="mine", description="Mine minérios e venda por moedas.")
+    @app_commands.command(name="mine", description="Mine ores and sell for coins.")
     async def mine(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
         account = self.account(interaction.guild.id, interaction.user.id)
         remaining = self.cooldown_remaining(account, "mine_at", config["mine_cooldown"])
         if remaining:
-            await interaction.response.send_message(f"Volte em {remaining}s para minerar de novo.", ephemeral=True)
+            await interaction.response.send_message(f"Come back in {remaining}s to mine again.", ephemeral=True)
             return
         ore = weighted_pick(config["ore_rates"])
         base = random.randint(int(config["mine_min"]), int(config["mine_max"]))
@@ -841,19 +842,19 @@ class EconomyCog(commands.Cog):
         self.mark_now(account, "mine_at")
         self.save()
         await interaction.response.send_message(
-            f"Você encontrou **{ORE_LABELS[ore]}** e vendeu por **{coin_label(config, granted)}**."
+            f"You found **{ORE_LABELS[ore]}** and sold it for **{coin_label(config, granted)}**."
         )
 
-    @app_commands.command(name="fish", description="Pesque peixes e venda por moedas.")
+    @app_commands.command(name="fish", description="Catch fish and sell for coins.")
     async def fish(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
         account = self.account(interaction.guild.id, interaction.user.id)
         remaining = self.cooldown_remaining(account, "fish_at", config["fish_cooldown"])
         if remaining:
-            await interaction.response.send_message(f"Volte em {remaining}s para pescar de novo.", ephemeral=True)
+            await interaction.response.send_message(f"Come back in {remaining}s to fish again.", ephemeral=True)
             return
         fish = weighted_pick(config["fish_rates"])
         base = random.randint(int(config["fish_min"]), int(config["fish_max"]))
@@ -863,19 +864,19 @@ class EconomyCog(commands.Cog):
         self.mark_now(account, "fish_at")
         self.save()
         await interaction.response.send_message(
-            f"Você pescou **{FISH_LABELS[fish]}** e vendeu por **{coin_label(config, granted)}**."
+            f"You caught **{FISH_LABELS[fish]}** and sold it for **{coin_label(config, granted)}**."
         )
 
-    @app_commands.command(name="daily", description="Pegue moedas diárias e aumente sua sequência.")
+    @app_commands.command(name="daily", description="Claim daily coins and increase your streak.")
     async def daily(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
         account = self.account(interaction.guild.id, interaction.user.id)
         today = utc_date()
         if account["daily_date"] == today:
-            await interaction.response.send_message("Você já pegou a diária de hoje.", ephemeral=True)
+            await interaction.response.send_message("You already claimed today's daily.", ephemeral=True)
             return
         last = str(account.get("daily_date", ""))
         streak = int(account.get("streak", 0))
@@ -895,186 +896,83 @@ class EconomyCog(commands.Cog):
         if xp_amount:
             await self.award_gamification_xp(interaction, xp_amount)
         await interaction.response.send_message(
-            f"Diária coletada: **{coin_label(config, granted)}**. Sequência: **{streak} dia(s)**."
+            f"Daily claimed: **{coin_label(config, granted)}**. Streak: **{streak} day(s)**."
         )
 
-    def validate_bet(
-        self,
-        config: dict[str, Any],
-        account: dict[str, Any],
-        bet: int,
-    ) -> str | None:
-        minimum = int(config["casino_min_bet"])
-        maximum = int(config["casino_max_bet"])
-        if bet < minimum or bet > maximum:
-            return f"Aposta entre {coin_label(config, minimum, short=True)} e {coin_label(config, maximum, short=True)}."
-        if int(account["coins"]) < bet:
-            return f"Saldo insuficiente: {coin_label(config, int(account['coins']))}."
-        remaining = self.cooldown_remaining(account, "casino_at", int(config["casino_cooldown"]))
-        if remaining:
-            return f"Espere {remaining}s para apostar de novo."
-        return None
-
-    def start_bet(self, config: dict[str, Any], account: dict[str, Any], bet: int) -> None:
-        account["coins"] = int(account["coins"]) - bet
-        account["casino_bets"] = int(account.get("casino_bets", 0)) + 1
-        self.mark_now(account, "casino_at")
-        self.mark_dirty()
-
-    def settle_bet(
-        self,
-        config: dict[str, Any],
-        account: dict[str, Any],
-        bet: int,
-        payout: int,
-        won: bool,
-    ) -> int:
-        if won:
-            granted = self.add_coins(account, payout)
-            account["casino_wins"] = int(account.get("casino_wins", 0)) + 1
-            account["casino_profit"] = int(account.get("casino_profit", 0)) + granted - bet
-            return granted
-        account["casino_losses"] = int(account.get("casino_losses", 0)) + 1
-        account["casino_profit"] = int(account.get("casino_profit", 0)) - bet
-        self.mark_dirty()
-        return 0
-
-    @app_commands.command(name="coinflip", description="Aposte em cara ou coroa.")
-    @app_commands.describe(bet="Valor da aposta", choice="Cara ou coroa")
+    @casino.command(name="dice", description="Roll two dice and bet on the total.")
+    @app_commands.describe(bet="Bet amount", choice="Below 7, exactly 7, or above 7")
     @app_commands.choices(choice=[
-        app_commands.Choice(name="Cara", value="cara"),
-        app_commands.Choice(name="Coroa", value="coroa"),
+        app_commands.Choice(name="Below 7", value="below7"),
+        app_commands.Choice(name="Exactly 7", value="seven"),
+        app_commands.Choice(name="Above 7", value="above7"),
     ])
-    async def coinflip(
+    async def dice(
         self,
         interaction: discord.Interaction,
         bet: app_commands.Range[int, 1, MAX_BALANCE],
         choice: str,
     ) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
         account = self.account(interaction.guild.id, interaction.user.id)
-        error = self.validate_bet(config, account, bet)
-        if error:
-            await interaction.response.send_message(error, ephemeral=True)
+        minimum = int(config["dice_min_bet"])
+        maximum = int(config["dice_max_bet"])
+        if bet < minimum or bet > maximum:
+            await interaction.response.send_message(f"Bet between {coin_label(config, minimum)} and {coin_label(config, maximum)}.", ephemeral=True)
             return
-        self.start_bet(config, account, bet)
-        result = random.choice(("cara", "coroa"))
-        won = result == choice
-        payout = min(MAX_BALANCE, bet * int(config["coinflip_payout"])) if won else 0
-        granted = self.settle_bet(config, account, bet, payout, won)
-        self.save()
-        label = "Cara" if result == "cara" else "Coroa"
-        if won:
-            await interaction.response.send_message(
-                f"{config['coin_emoji']} Deu **{label}**. Você ganhou **{coin_label(config, granted)}**."
-            )
-        else:
-            await interaction.response.send_message(
-                f"{config['coin_emoji']} Deu **{label}**. Você perdeu {coin_label(config, bet)}."
-            )
+        if int(account["coins"]) < bet:
+            await interaction.response.send_message(f"Balance insuficiente: {coin_label(config, int(account['coins']))}.", ephemeral=True)
+            return
+        remaining = self.cooldown_remaining(account, "dice_at", int(config["dice_cooldown"]))
+        if remaining:
+            await interaction.response.send_message(f"Wait {remaining}s to bet again.", ephemeral=True)
+            return
 
-    @app_commands.command(name="dice", description="Aposte em um número de 1 a 6.")
-    @app_commands.describe(bet="Valor da aposta", guess="Número escolhido")
-    async def dice(
-        self,
-        interaction: discord.Interaction,
-        bet: app_commands.Range[int, 1, MAX_BALANCE],
-        guess: app_commands.Range[int, 1, 6],
-    ) -> None:
-        if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
-            return
-        config = self.config(interaction.guild.id)
-        account = self.account(interaction.guild.id, interaction.user.id)
-        error = self.validate_bet(config, account, bet)
-        if error:
-            await interaction.response.send_message(error, ephemeral=True)
-            return
-        self.start_bet(config, account, bet)
-        result = random.randint(1, 6)
-        won = result == guess
-        payout = min(MAX_BALANCE, bet * int(config["dice_payout"])) if won else 0
-        granted = self.settle_bet(config, account, bet, payout, won)
-        self.save()
-        if won:
-            await interaction.response.send_message(
-                f"🎲 Deu **{result}**. Você acertou e ganhou **{coin_label(config, granted)}**."
-            )
-        else:
-            await interaction.response.send_message(
-                f"🎲 Deu **{result}**. Você perdeu {coin_label(config, bet)}."
-            )
+        d1 = random.randint(1, 6)
+        d2 = random.randint(1, 6)
+        total = d1 + d2
 
-    @app_commands.command(name="slots", description="Gire as máquinas de slots com moedas.")
-    @app_commands.describe(bet="Valor da aposta")
-    async def slots(
-        self,
-        interaction: discord.Interaction,
-        bet: app_commands.Range[int, 1, MAX_BALANCE],
-    ) -> None:
-        if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
-            return
-        config = self.config(interaction.guild.id)
-        account = self.account(interaction.guild.id, interaction.user.id)
-        error = self.validate_bet(config, account, bet)
-        if error:
-            await interaction.response.send_message(error, ephemeral=True)
-            return
-        self.start_bet(config, account, bet)
-        reels = random.choices(SLOT_SYMBOLS, weights=SLOT_WEIGHTS, k=3)
-        unique = len(set(reels))
+        won = False
         multiplier = 0
-        if unique == 1:
-            multiplier = int(config["slots_triple_payout"])
-        elif unique == 2:
-            multiplier = int(config["slots_pair_payout"])
-        won = multiplier > 0
-        payout = min(MAX_BALANCE, bet * multiplier) if won else 0
-        granted = self.settle_bet(config, account, bet, payout, won)
-        self.save()
-        board = " | ".join(reels)
+        if choice == "below7" and total < 7:
+            won = True
+            multiplier = int(config["dice_payout_below7"])
+        elif choice == "seven" and total == 7:
+            won = True
+            multiplier = int(config["dice_payout_seven"])
+        elif choice == "above7" and total > 7:
+            won = True
+            multiplier = int(config["dice_payout_above7"])
+
+        account["coins"] = int(account["coins"]) - bet
+        self.mark_now(account, "dice_at")
+        self.mark_dirty()
+
         if won:
+            payout = min(MAX_BALANCE, bet * multiplier)
+            granted = self.add_coins(account, payout)
+            account["casino_wins"] = int(account.get("casino_wins", 0)) + 1
+            account["casino_profit"] = int(account.get("casino_profit", 0)) + granted - bet
+            self.save()
+            label = "below 7" if choice == "below7" else "exactly 7" if choice == "seven" else "above 7"
             await interaction.response.send_message(
-                f"{board}\nVocê ganhou **{coin_label(config, granted)}**."
+                f"🎲 {d1} + {d2} = **{total}** ({label}). You won **{coin_label(config, granted)}**!"
             )
         else:
+            account["casino_losses"] = int(account.get("casino_losses", 0)) + 1
+            account["casino_profit"] = int(account.get("casino_profit", 0)) - bet
+            self.save()
             await interaction.response.send_message(
-                f"{board}\nSem combinação. Você perdeu {coin_label(config, bet)}."
+                f"🎲 {d1} + {d2} = **{total}**. You lost {coin_label(config, bet)}."
             )
 
-    @app_commands.command(name="casino", description="Veja seus números e o lucro do cassino.")
-    async def casino(self, interaction: discord.Interaction) -> None:
-        if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
-            return
-        config = self.config(interaction.guild.id)
-        account = self.account(interaction.guild.id, interaction.user.id)
-        embed = discord.Embed(title="Seu cassino", color=discord.Color.purple())
-        embed.description = (
-            f"Aposta mínima: {coin_label(config, int(config['casino_min_bet']))}\n"
-            f"Aposta máxima: {coin_label(config, int(config['casino_max_bet']))}\n"
-            f"/coinflip ×{int(config['coinflip_payout'])} · /dice ×{int(config['dice_payout'])} · "
-            f"/slots 3 iguais ×{int(config['slots_triple_payout'])}"
-        )
-        embed.add_field(name="Apostas", value=str(int(account['casino_bets'])), inline=True)
-        embed.add_field(name="Vitórias", value=str(int(account['casino_wins'])), inline=True)
-        embed.add_field(name="Derrotas", value=str(int(account['casino_losses'])), inline=True)
-        embed.add_field(
-            name="Lucro",
-            value=str(int(account['casino_profit'])),
-            inline=True,
-        )
-        await interaction.response.send_message(embed=embed)
-
-    @app_commands.command(name="wallet", description="Veja seu saldo ou o de outro membro.")
-    @app_commands.describe(member="Membro opcional")
+    @app_commands.command(name="wallet", description="See your balance or another member's.")
+    @app_commands.describe(member="Optional member")
     async def wallet(self, interaction: discord.Interaction, member: discord.Member | None = None) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         target = member or interaction.user
         await interaction.response.send_message(
@@ -1082,10 +980,10 @@ class EconomyCog(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @app_commands.command(name="ecoranking", description="Veja o ranking de moedas do servidor.")
+    @app_commands.command(name="ecoranking", description="See the server coin ranking.")
     async def ecoranking(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         accounts = self.data.get("accounts", {}).get(str(interaction.guild.id), {})
         ranking = sorted(
@@ -1099,62 +997,62 @@ class EconomyCog(commands.Cog):
             f"{coin_label(config, int(data.get('coins', 0)) - int(data.get('debt', 0)))}"
             for index, (user_id, data) in enumerate(ranking, 1)
         ]
-        embed = discord.Embed(title=f"Ranking de {config['coin_name']}", color=discord.Color.gold())
-        embed.description = "\n".join(lines) if lines else "Nenhuma moeda registrada ainda."
+        embed = discord.Embed(title=f"{config['coin_name']} ranking", color=discord.Color.gold())
+        embed.description = "\n".join(lines) if lines else "No coins registered yet."
         await interaction.response.send_message(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
-    @app_commands.command(name="inventory", description="Veja seus minérios, peixes e itens comprados.")
+    @app_commands.command(name="inventory", description="See your ores, fish and purchased items.")
     async def inventory(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         account = self.account(interaction.guild.id, interaction.user.id)
-        embed = discord.Embed(title="Seu inventário", color=discord.Color.blurple())
+        embed = discord.Embed(title="Your inventory", color=discord.Color.blurple())
         embed.add_field(
-            name="Minérios",
+            name="Ores",
             value="\n".join(f"{ORE_LABELS[name]}: {int(account['ores'].get(name, 0))}" for name in ORE_NAMES),
             inline=True,
         )
         embed.add_field(
-            name="Peixes",
+            name="Fish",
             value="\n".join(f"{FISH_LABELS[name]}: {int(account['fish'].get(name, 0))}" for name in FISH_NAMES),
             inline=True,
         )
         bought = account.get("inventory", {})
         embed.add_field(
-            name="Itens comprados",
-            value="\n".join(f"{name} ×{amount}" for name, amount in bought.items()) or "Nenhum",
+            name="Purchased items",
+            value="\n".join(f"{name} ×{amount}" for name, amount in bought.items()) or "None",
             inline=False,
         )
         await interaction.response.send_message(embed=embed)
 
-    @app_commands.command(name="shop", description="Abra a loja de moedas do servidor.")
+    @app_commands.command(name="shop", description="Open the server coin shop.")
     async def shop(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
-        embed = discord.Embed(title="Loja do servidor", color=discord.Color.green())
-        embed.description = "Clique em um produto para comprar. O ID também funciona em `/buy`."
+        embed = discord.Embed(title="Server shop", color=discord.Color.green())
+        embed.description = "Click a product to buy. The ID also works in `/buy`."
         for product in config["shop"]:
             extra = (
-                f"Cargo <@&{product['role_id']}>" if product["kind"] == "cargo" else product["kind"]
+                f"Role <@&{product['role_id']}>" if product["kind"] == "cargo" else product["kind"]
             )
             embed.add_field(
                 name=f"`{product['id']}` {product['name']} — {coin_label(config, int(product['price']))}",
-                value=f"{product['description'] or 'Sem descrição'} · {extra}",
+                value=f"{product['description'] or 'No description'} · {extra}",
                 inline=False,
             )
         if not config["shop"]:
-            embed.description = "Nenhum produto cadastrado. Um gerente pode cadastrar pelo `/ecodashboard`."
+            embed.description = "No products registered. Um gerente pode cadastrar pelo `/ecodashboard`."
         await interaction.response.send_message(
             embed=embed,
             view=ShopView(self, interaction.guild.id),
-            ephemeral=True,
+            ephemeral=False,
         )
 
-    @app_commands.command(name="buy", description="Compre um produto da loja pelo ID.")
-    @app_commands.describe(product_id="ID do produto mostrado no /shop")
+    @app_commands.command(name="buy", description="Buy a shop product by ID.")
+    @app_commands.describe(product_id="Product ID mostrado no /shop")
     async def buy_command(self, interaction: discord.Interaction, product_id: int) -> None:
         result = await self.buy(interaction.guild, interaction.user, product_id)
         await interaction.response.send_message(result, ephemeral=True)
@@ -1166,42 +1064,42 @@ class EconomyCog(commands.Cog):
         product_id: int,
     ) -> str:
         if guild is None:
-            return "Use a loja dentro de um servidor."
+            return "Use the shop inside a server."
         config = self.config(guild.id)
         product = next((item for item in config["shop"] if int(item["id"]) == product_id), None)
         if product is None:
-            return "Produto não encontrado."
+            return "Product not found."
         account = self.account(guild.id, user.id)
         price = int(product["price"])
         if price <= 0:
-            return "Produto inválido."
+            return "Invalid product."
         if int(account["coins"]) < price:
-            return f"Você não tem {config['coin_name']} suficientes."
+            return f"You don't have enough {config['coin_name']}."
         role = None
         member = None
         if product["kind"] == "cargo":
             role = guild.get_role(int(product["role_id"]))
             member = guild.get_member(user.id)
             if role is None or member is None:
-                return "Cargo indisponível no momento; nada foi cobrado."
+                return "Role unavailable right now; nothing was charged."
             if guild.me is None or role >= guild.me.top_role or not guild.me.guild_permissions.manage_roles:
-                return "Não tenho permissão para entregar esse cargo. Procure a equipe."
+                return "I don't have permission to assign that role. Contact the staff."
         account["coins"] = int(account["coins"]) - price
         if product["kind"] == "cargo":
             try:
                 await member.add_roles(role, reason="King XF shop purchase")
             except (discord.Forbidden, discord.HTTPException):
                 account["coins"] = int(account["coins"]) + price
-                return "Não consegui entregar o cargo; nada foi cobrado."
+                return "Couldn't assign the role; nothing was charged."
         else:
             name = str(product["name"])
             bought = account.setdefault("inventory", {})
             bought[name] = int(bought.get(name, 0)) + 1
         self.save()
-        return f"Compra concluída: **{product['name']}**."
+        return f"Purchase complete: **{product['name']}**."
 
-    @app_commands.command(name="pagar", description="Transfira moedas para outro membro.")
-    @app_commands.describe(member="Quem vai receber", amount="Quantidade de moedas")
+    @app_commands.command(name="pay", description="Transfer coins to another member.")
+    @app_commands.describe(member="Who will receive", amount="Coin amount")
     async def pay(
         self,
         interaction: discord.Interaction,
@@ -1209,27 +1107,27 @@ class EconomyCog(commands.Cog):
         amount: app_commands.Range[int, 1, MAX_BALANCE],
     ) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         if member.id == interaction.user.id:
-            await interaction.response.send_message("Você não pode transferir para si mesmo.", ephemeral=True)
+            await interaction.response.send_message("You can't transfer to yourself.", ephemeral=True)
             return
         if member.bot:
-            await interaction.response.send_message("Bots não recebem moedas.", ephemeral=True)
+            await interaction.response.send_message("Bots don't receive coins.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
         sender = self.account(interaction.guild.id, interaction.user.id)
         receiver = self.account(interaction.guild.id, member.id)
         if int(sender["coins"]) < amount:
             await interaction.response.send_message(
-                f"Saldo insuficiente. Você tem {coin_label(config, int(sender['coins']))}.",
+                f"Insufficient balance. You have {coin_label(config, int(sender['coins']))}.",
                 ephemeral=True,
             )
             return
         room = MAX_BALANCE - int(receiver["coins"])
         if room <= 0:
             await interaction.response.send_message(
-                "O saldo de quem vai receber já está no máximo.", ephemeral=True
+                "The receiver's balance is already at maximum.", ephemeral=True
             )
             return
         actual = min(amount, room)
@@ -1237,22 +1135,22 @@ class EconomyCog(commands.Cog):
         granted = self.add_coins(receiver, actual)
         self.mark_dirty()
         self.save()
-        note = "" if actual == amount else f" (o restante não entrou: limite de saldo do destinatário)"
+        note = "" if actual == amount else f" (the rest didn't go through: recipient balance cap)"
         await interaction.response.send_message(
-            f"Você transferiu **{coin_label(config, granted)}** para {member.mention}{note}.\n"
-            f"Seu saldo agora: {coin_label(config, int(sender['coins']))}.",
+            f"You transferred **{coin_label(config, granted)}** to {member.mention}{note}.\n"
+            f"Your balance now: {coin_label(config, int(sender['coins']))}.",
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @app_commands.command(name="emprestimo", description="Pegue um empréstimo de moedas do banco.")
-    @app_commands.describe(amount="Quanto deseja pegar emprestado")
+    @app_commands.command(name="loan", description="Take a coin loan from the bank.")
+    @app_commands.describe(amount="How much you want to borrow")
     async def loan(
         self,
         interaction: discord.Interaction,
         amount: app_commands.Range[int, 1, MAX_BALANCE],
     ) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
         account = self.account(interaction.guild.id, interaction.user.id)
@@ -1261,19 +1159,19 @@ class EconomyCog(commands.Cog):
         debt = int(account.get("debt", 0))
         if amount > max_loan:
             await interaction.response.send_message(
-                f"O máximo por empréstimo é {coin_label(config, max_loan)}.", ephemeral=True
+                f"Maximum per loan is {coin_label(config, max_loan)}.", ephemeral=True
             )
             return
         if debt + amount > debt_cap:
             await interaction.response.send_message(
-                f"Limite de dívida atingido ({coin_label(config, debt_cap)}). "
-                f"Sua dívida atual: {coin_label(config, debt)}.",
+                f"Debt limit reached ({coin_label(config, debt_cap)}). "
+                f"Your current debt: {coin_label(config, debt)}.",
                 ephemeral=True,
             )
             return
         if int(account["coins"]) + amount > MAX_BALANCE:
             await interaction.response.send_message(
-                "Seu saldo chegaria ao máximo; peça um valor menor.", ephemeral=True
+                "Your balance would hit the cap; request a smaller amount.", ephemeral=True
             )
             return
         cooldown = int(config["loan_cooldown"])
@@ -1281,7 +1179,7 @@ class EconomyCog(commands.Cog):
             remaining = self.cooldown_remaining(account, "loan_at", cooldown)
             if remaining:
                 await interaction.response.send_message(
-                    f"Espere {remaining}s para pegar outro empréstimo.", ephemeral=True
+                    f"Wait {remaining}s to take another loan.", ephemeral=True
                 )
                 return
         granted = self.add_coins(account, amount)
@@ -1290,32 +1188,32 @@ class EconomyCog(commands.Cog):
         self.save()
         await interaction.response.send_message(
             f"🏦 O banco emprestou **{coin_label(config, granted)}**.\n"
-            f"Saldo: {coin_label(config, int(account['coins']))} · "
-            f"Dívida: {coin_label(config, int(account['debt']))}.\n"
-            f"Use `/pagaremprestimo` para pagar."
+            f"Balance: {coin_label(config, int(account['coins']))} · "
+            f"Debt: {coin_label(config, int(account['debt']))}.\n"
+            f"Use `/repay` to pay."
         )
 
-    @app_commands.command(name="pagaremprestimo", description="Pague a dívida do empréstimo ao banco.")
-    @app_commands.describe(amount="Quanto pagar (vazio = pagar tudo o que der)")
+    @app_commands.command(name="repay", description="Pay back the bank loan.")
+    @app_commands.describe(amount="How much to pay (empty = pay everything you can)")
     async def repay(
         self,
         interaction: discord.Interaction,
         amount: app_commands.Range[int, 1, MAX_BALANCE] | None = None,
     ) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
         account = self.account(interaction.guild.id, interaction.user.id)
         debt = int(account.get("debt", 0))
         if debt <= 0:
-            await interaction.response.send_message("Você não tem dívida com o banco.", ephemeral=True)
+            await interaction.response.send_message("You have no debt with the bank.", ephemeral=True)
             return
         wanted = debt if amount is None else min(amount, debt)
         pay_amount = min(wanted, int(account["coins"]))
         if pay_amount <= 0:
             await interaction.response.send_message(
-                f"Você não tem moedas para pagar. Dívida atual: {coin_label(config, debt)}.",
+                f"You have no coins to pay. Current debt: {coin_label(config, debt)}.",
                 ephemeral=True,
             )
             return
@@ -1326,19 +1224,63 @@ class EconomyCog(commands.Cog):
         remaining = int(account["debt"])
         if remaining <= 0:
             await interaction.response.send_message(
-                f"✅ Empréstimo quitado! Você pagou {coin_label(config, pay_amount)}."
+                f"✅ Loan paid off! You paid {coin_label(config, pay_amount)}."
             )
         else:
             await interaction.response.send_message(
-                f"Você pagou {coin_label(config, pay_amount)}. "
-                f"Dívida restante: {coin_label(config, remaining)} · "
-                f"Saldo: {coin_label(config, int(account['coins']))}."
+                f"You paid {coin_label(config, pay_amount)}. "
+                f"Remaining debt: {coin_label(config, remaining)} · "
+                f"Balance: {coin_label(config, int(account['coins']))}."
             )
 
-    @app_commands.command(name="banco", description="Veja as regras do banco e sua dívida.")
+    @app_commands.command(name="ecoadmin", description="(Managers) Give or take coins from a member.")
+    @app_commands.describe(member="Member", amount="Amount", action="Give or take")
+    @app_commands.choices(action=[
+        app_commands.Choice(name="Dar moedas", value="give"),
+        app_commands.Choice(name="Tirar moedas", value="take"),
+    ])
+    async def ecoadmin(
+        self,
+        interaction: discord.Interaction,
+        member: discord.Member,
+        amount: app_commands.Range[int, 1, MAX_BALANCE],
+        action: str,
+    ) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
+            return
+        if not is_server_manager(interaction):
+            await interaction.response.send_message("Only server managers can adjust coins.", ephemeral=True)
+            return
+        if member.bot:
+            await interaction.response.send_message("Bots don't have economy accounts.", ephemeral=True)
+            return
+        config = self.config(interaction.guild.id)
+        account = self.account(interaction.guild.id, member.id)
+        if action == "give":
+            granted = self.add_coins(account, amount)
+            self.save()
+            await interaction.response.send_message(
+                f"Gave **{coin_label(config, granted)}** to {member.mention}. "
+                f"New balance: {coin_label(config, int(account['coins']))}.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        else:
+            before = int(account["coins"])
+            account["coins"] = max(0, before - amount)
+            removed = before - int(account["coins"])
+            self.mark_dirty()
+            self.save()
+            await interaction.response.send_message(
+                f"Removed **{coin_label(config, removed)}** from {member.mention}. "
+                f"New balance: {coin_label(config, int(account['coins']))}.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+
+    @app_commands.command(name="bank", description="See bank rules and your debt.")
     async def bank(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
+            await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
         account = self.account(interaction.guild.id, interaction.user.id)
@@ -1346,19 +1288,19 @@ class EconomyCog(commands.Cog):
         debt = int(account.get("debt", 0))
         net = coins - debt
         embed = discord.Embed(
-            title="🏦 Banco King XF",
+            title="🏦 King XF Bank",
             color=discord.Color.red() if net < 0 else discord.Color.blurple(),
         )
-        embed.add_field(name="Empréstimo máximo", value=coin_label(config, int(config["loan_max"])), inline=True)
-        embed.add_field(name="Limite de dívida", value=coin_label(config, int(config["debt_cap"])), inline=True)
+        embed.add_field(name="Maximum loan", value=coin_label(config, int(config["loan_max"])), inline=True)
+        embed.add_field(name="Debt cap", value=coin_label(config, int(config["debt_cap"])), inline=True)
         embed.add_field(name="Cooldown", value=f"{int(config['loan_cooldown'])}s", inline=True)
         embed.add_field(name="Seu saldo", value=coin_label(config, coins), inline=True)
-        embed.add_field(name="Sua dívida", value=coin_label(config, debt), inline=True)
-        embed.add_field(name="Saldo líquido", value=coin_label(config, net), inline=True)
+        embed.add_field(name="Your debt", value=coin_label(config, debt), inline=True)
+        embed.add_field(name="Net balance", value=coin_label(config, net), inline=True)
         embed.description = (
-            "`/emprestimo` — pegue moedas emprestadas\n"
-            "`/pagaremprestimo` — pague a dívida\n"
-            "`/pagar` — transfira moedas para outro membro"
+            "`/loan` — pegue moedas emprestadas\n"
+            "`/repay` — pay back the debt\n"
+            "`/pay` — transfer coins to another member"
         )
         await interaction.response.send_message(embed=embed)
 

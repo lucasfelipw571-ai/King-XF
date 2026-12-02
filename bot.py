@@ -102,9 +102,11 @@ class KingXF(commands.Bot):
             "embed_editor",
             "gamification_system",
             "economy_system",
+            "sorteio_system",
             "server_tools",
             "preventive_moderation",
             "ai_tools",
+            "user_memory",
             "python_academy",
         ):
             try:
@@ -485,7 +487,7 @@ async def list_all_commands(interaction: discord.Interaction) -> None:
 def make_dashboard_embed(guild: discord.Guild | None) -> discord.Embed:
     embed = discord.Embed(
         title="Painel do King XF",
-        description="Painel de controle rápido do seu servidor.",
+        description="Quick control panel for your server.",
         color=discord.Color.blurple(),
         timestamp=discord.utils.utcnow(),
     )
@@ -546,9 +548,9 @@ def make_dashboard_embed(guild: discord.Guild | None) -> discord.Embed:
             "`/ecodashboard` — configure ganhos, chances e loja\n"
             "`/work`, `/mine`, `/fish`, `/daily` — ganhe moedas\n"
             "`/wallet`, `/ecoranking`, `/inventory`, `/shop`, `/buy`\n"
-            "`/pagar` — transfira moedas entre membros\n"
-            "`/emprestimo`, `/pagaremprestimo`, `/banco` — empréstimos do banco\n"
-            "`/coinflip`, `/dice`, `/slots`, `/casino` — apostas com a moeda do servidor"
+            "`/pay` — transfer coins between members\n"
+            "`/loan`, `/repay`, `/bank` — bank loans\n"
+            "`/casino dice` — roll two dice and bet on the total"
         ),
         inline=False,
     )
@@ -625,10 +627,10 @@ class DashboardView(discord.ui.View):
             "• `/welcomedashboard` — configure mensagens de boas-vindas.\n"
             "• `/embededitor` — crie e publique embeds revisados.\n"
             "• `/gamdashboard` — configure XP e cargos por nível; `/missions`, `/ranking`, `/ship` e `/profile` são comandos de membros.\n"
-            "• `/ecodashboard` — configure mínimos, cooldowns, chances, nome/emoji da moeda, cassino e loja; `/work`, `/mine`, `/fish`, `/daily`, `/wallet`, `/ecoranking`, `/inventory`, `/shop` e `/buy` são comandos de membros.\n"
-            "• `/pagar` — transfira moedas para outro membro.\n"
-            "• `/emprestimo`, `/pagaremprestimo` e `/banco` — peça empréstimo ao banco, pague a dívida e veja as regras; dívida pode deixar o saldo líquido negativo.\n"
-            "• `/coinflip`, `/dice`, `/slots` e `/casino` — apostas e estatísticas do cassino.\n"
+            "• `/ecodashboard` — configure mínimos, cooldowns, chances, nome/emoji da moeda, dados e loja; `/work`, `/mine`, `/fish`, `/daily`, `/wallet`, `/ecoranking`, `/inventory`, `/shop` e `/buy` são comandos de membros.\n"
+            "• `/pay` — transfer coins to another member.\n"
+            "• `/loan`, `/repay` and `/bank` — borrow from the bank, pay back debt and see rules; debt can make net balance negative.\n"
+            "• `/casino dice` — roll two dice and bet on below 7, exactly 7, or above 7.\n"
             "• `/preventpanel` — configure spam, raid, links, palavras e lockdown; `/modstats`, `/modcases`, `/modlock` e `/modunlock` dão o resto.\n"
             "• `/memberinfo`, `/roleinfo`, `/serverinfo` e `/avatar` — consulte informações do servidor.\n"
             "• `/askai` e `/summarize` usam a chave NVIDIA configurada no arquivo `.env`; `/aimemory`, `/airemember` e `/aifacts` controlam contexto e fatos.\n"
@@ -1435,7 +1437,7 @@ class ModerationPanelView(discord.ui.View):
         await interaction.response.send_modal(ClearWarningsModal())
 
 
-@bot.tree.command(name="modpanel", description="Abrir o painel de moderação do King XF.")
+@bot.tree.command(name="modpanel", description="Open the King XF moderation panel.")
 async def moderation_panel(interaction: discord.Interaction) -> None:
     if interaction.guild is None or not can_open_moderation_panel(interaction):
         await interaction.response.send_message(
@@ -1470,7 +1472,7 @@ async def moderation_panel(interaction: discord.Interaction) -> None:
     )
 
 
-@bot.tree.command(name="dashboard", description="Abrir o painel do servidor King XF.")
+@bot.tree.command(name="dashboard", description="Open the King XF server panel.")
 async def dashboard(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(
         embed=make_dashboard_embed(interaction.guild),

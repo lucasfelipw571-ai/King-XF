@@ -326,7 +326,7 @@ def make_dashboard_embed(cog: InviteTrackerCog, guild: discord.Guild) -> discord
     total = sum(int(stats.get("total", 0)) for stats in config["inviter_stats"].values())
     embed = discord.Embed(
         title="Painel de Convites do King XF",
-        description="Configure os registros de entrada e atualize a leitura dos convites.",
+        description="Configure entry logs and refresh invite tracking.",
         color=discord.Color.blurple(),
         timestamp=discord.utils.utcnow(),
     )

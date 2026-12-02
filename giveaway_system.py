@@ -499,7 +499,7 @@ class GiveawayCog(commands.Cog):
                     continue
             await asyncio.sleep(15)
 
-    @app_commands.command(name="giveawaydashboard", description="Abrir o painel de gerenciamento de sorteios.")
+    @app_commands.command(name="giveawaydashboard", description="Open the giveaway management panel.")
     async def giveaway_dashboard(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None or not can_manage_giveaways(interaction):
             await interaction.response.send_message(

@@ -395,7 +395,7 @@ class GamificationCog(commands.Cog):
             embed.add_field(name=label, value="\n".join(lines), inline=False)
         return embed
 
-    @app_commands.command(name="gamdashboard", description="Configure a gamificação do servidor.")
+    @app_commands.command(name="gamdashboard", description="Configure server gamification.")
     async def gamdashboard(self, interaction: discord.Interaction) -> None:
         if not is_server_manager(interaction):
             await interaction.response.send_message("Você precisa de Gerenciar Servidor para abrir este painel.", ephemeral=True)
@@ -406,8 +406,8 @@ class GamificationCog(commands.Cog):
             ephemeral=True,
         )
 
-    @app_commands.command(name="profile", description="Veja seu perfil ou o de outro membro.")
-    @app_commands.describe(member="Membro opcional")
+    @app_commands.command(name="profile", description="See your profile or another member's.")
+    @app_commands.describe(member="Optional member")
     async def profile(self, interaction: discord.Interaction, member: discord.Member | None = None) -> None:
         if interaction.guild is None:
             await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
@@ -428,7 +428,7 @@ class GamificationCog(commands.Cog):
         embed.add_field(name="Missões resgatadas", value=str(len(self.period_state(account, "daily")["claimed"])), inline=True)
         await interaction.response.send_message(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
-    @app_commands.command(name="missions", description="Veja e resgate missões diárias e semanais.")
+    @app_commands.command(name="missions", description="See and claim daily and weekly missions.")
     async def missions(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
@@ -438,7 +438,7 @@ class GamificationCog(commands.Cog):
             view=MissionView(self, interaction.guild.id, interaction.user.id),
         )
 
-    @app_commands.command(name="ranking", description="Veja o ranking de XP do servidor.")
+    @app_commands.command(name="ranking", description="See the server XP ranking.")
     async def ranking(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message("Use este comando dentro de um servidor.", ephemeral=True)
@@ -453,7 +453,7 @@ class GamificationCog(commands.Cog):
         embed.description = "\n".join(lines) if lines else "Nenhum XP registrado ainda."
         await interaction.response.send_message(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
-    @app_commands.command(name="ship", description="Calcule a compatibilidade divertida entre dois membros.")
+    @app_commands.command(name="ship", description="Calculate fun compatibility between two members.")
     @app_commands.describe(first="Primeiro membro", second="Segundo membro")
     async def ship(
         self,

@@ -1047,7 +1047,7 @@ class TicketCog(commands.Cog):
                 break
         return "\n".join(lines).encode("utf-8")
 
-    @app_commands.command(name="ticketdashboard", description="Abrir o painel de configuração e gerenciamento de tickets.")
+    @app_commands.command(name="ticketdashboard", description="Open the ticket configuration and management panel.")
     async def ticket_dashboard(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None or not can_manage_tickets(interaction):
             await interaction.response.send_message(

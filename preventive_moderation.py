@@ -395,7 +395,7 @@ class PreventDashboard(discord.ui.View):
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Confirmar lockdown",
-                description="Todos os canais de texto que o bot pode editar terão envio bloqueado para @everyone.",
+                description="All text channels the bot can edit will have sending blocked for @everyone.",
                 color=discord.Color.orange(),
             ),
             view=ConfirmLockdownView(self.cog, self.guild_id, interaction.user.id),
@@ -781,7 +781,7 @@ class PreventiveModerationCog(commands.Cog):
         embed.description = "\n".join(lines)
         return embed
 
-    @app_commands.command(name="preventpanel", description="Abrir o painel de moderação preventiva.")
+    @app_commands.command(name="preventpanel", description="Open the preventive moderation panel.")
     async def preventpanel(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message("Use dentro de um servidor.", ephemeral=True)
@@ -795,7 +795,7 @@ class PreventiveModerationCog(commands.Cog):
             ephemeral=True,
         )
 
-    @app_commands.command(name="modstats", description="Ver estatísticas da moderação preventiva.")
+    @app_commands.command(name="modstats", description="View preventive moderation statistics.")
     async def modstats(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message("Use dentro de um servidor.", ephemeral=True)
@@ -804,14 +804,14 @@ class PreventiveModerationCog(commands.Cog):
             embed=self.stats_embed(interaction.guild.id, interaction.guild), ephemeral=True
         )
 
-    @app_commands.command(name="modcases", description="Ver os últimos casos de moderação preventiva.")
+    @app_commands.command(name="modcases", description="View recent preventive moderation cases.")
     async def modcases(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message("Use dentro de um servidor.", ephemeral=True)
             return
         await interaction.response.send_message(embed=self.cases_embed(interaction.guild.id), ephemeral=True)
 
-    @app_commands.command(name="modlock", description="Travar todos os canais de texto do servidor.")
+    @app_commands.command(name="modlock", description="Lock all server text channels.")
     async def modlock(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None or not is_server_manager(interaction):
             await interaction.response.send_message("Somente gerentes podem usar este comando.", ephemeral=True)
@@ -819,14 +819,14 @@ class PreventiveModerationCog(commands.Cog):
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Confirmar lockdown",
-                description="Isso bloqueia o envio de mensagens para @everyone em todos os canais que o bot pode editar.",
+                description="This blocks sending messages to @everyone in all channels the bot can edit.",
                 color=discord.Color.orange(),
             ),
             view=ConfirmLockdownView(self, interaction.guild.id, interaction.user.id),
             ephemeral=True,
         )
 
-    @app_commands.command(name="modunlock", description="Restaurar os canais travados pelo lockdown.")
+    @app_commands.command(name="modunlock", description="Restore channels locked by lockdown.")
     async def modunlock(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None or not is_server_manager(interaction):
             await interaction.response.send_message("Somente gerentes podem usar este comando.", ephemeral=True)
