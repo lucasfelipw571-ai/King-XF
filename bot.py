@@ -10,12 +10,14 @@ from discord.ext import commands
 from dotenv import load_dotenv
 
 from core.i18n import add_language_button
+from core.auto_translate import install as install_auto_translate
 
 PROJECT_DIR = Path(__file__).resolve().parent
 COMMANDS_FILE = PROJECT_DIR / "custom_commands.json"
 WARNINGS_FILE = PROJECT_DIR / "moderation_warnings.json"
 CHANNEL_LOCKS_FILE = PROJECT_DIR / "channel_locks.json"
 load_dotenv(PROJECT_DIR / ".env", override=True)
+install_auto_translate()
 
 def read_id(variable_name: str) -> int:
     value = os.getenv(variable_name, "").strip()

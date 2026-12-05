@@ -9,42 +9,96 @@ import discord
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 SETTINGS_FILE = PROJECT_DIR / "language_settings.json"
 DEFAULT_LANGUAGE = "en"
+
+# Broad language catalog (Discord locales + common extras).
 LANGUAGES = {
     "en": "English",
     "pt-BR": "Português (Brasil)",
+    "pt-PT": "Português (Portugal)",
     "es": "Español",
+    "es-419": "Español (Latinoamérica)",
+    "fr": "Français",
+    "de": "Deutsch",
+    "it": "Italiano",
+    "nl": "Nederlands",
+    "pl": "Polski",
+    "ru": "Русский",
+    "uk": "Українська",
+    "tr": "Türkçe",
+    "ar": "العربية",
+    "he": "עברית",
+    "hi": "हिन्दी",
+    "bn": "বাংলা",
+    "ur": "اردو",
+    "id": "Bahasa Indonesia",
+    "ms": "Bahasa Melayu",
+    "th": "ไทย",
+    "vi": "Tiếng Việt",
+    "zh-CN": "中文 (简体)",
+    "zh-TW": "中文 (繁體)",
+    "ja": "日本語",
+    "ko": "한국어",
+    "sv": "Svenska",
+    "da": "Dansk",
+    "no": "Norsk",
+    "fi": "Suomi",
+    "cs": "Čeština",
+    "sk": "Slovenčina",
+    "hu": "Magyar",
+    "ro": "Română",
+    "bg": "Български",
+    "el": "Ελληνικά",
+    "hr": "Hrvatski",
+    "sr": "Српски",
+    "lt": "Lietuvių",
+    "lv": "Latviešu",
+    "et": "Eesti",
+    "sl": "Slovenščina",
+    "ca": "Català",
+    "gl": "Galego",
+    "eu": "Euskara",
+    "fil": "Filipino",
+    "ta": "தமிழ்",
+    "te": "తెలుగు",
+    "mr": "मराठी",
+    "fa": "فارسی",
+    "sw": "Kiswahili",
+    "af": "Afrikaans",
 }
+
+LANGUAGE_CODES = list(LANGUAGES.keys())
+PAGE_SIZE = 25
+
+
+def _page_count() -> int:
+    return max(1, (len(LANGUAGE_CODES) + PAGE_SIZE - 1) // PAGE_SIZE)
+
+
+def _page_for_language(code: str) -> int:
+    if code not in LANGUAGES:
+        return 0
+    index = LANGUAGE_CODES.index(code)
+    return index // PAGE_SIZE
+
 
 TEXT = {
     "en": {
         "language": "Language",
-        "language_title": "King XF Language",
-        "language_description": "Choose the language King XF should use for new messages in this server. This affects future bot messages; existing messages are not edited.",
-        "language_current": "Current language",
-        "language_saved": "King XF will now use **{language}** for new messages in this server.",
+        "language_saved_public": "Language changed to **{language}**. New bot messages in this server will use this language.",
         "language_manager_only": "Only server managers can change the server language.",
         "language_server_only": "The language setting is only available inside a server.",
-        "language_select": "Choose the output language",
     },
     "pt-BR": {
         "language": "Idioma",
-        "language_title": "Idioma do King XF",
-        "language_description": "Escolha o idioma que o King XF deve usar nas novas mensagens deste servidor. Mensagens já enviadas não são alteradas.",
-        "language_current": "Idioma atual",
-        "language_saved": "O King XF usará **{language}** nas novas mensagens deste servidor.",
+        "language_saved_public": "Idioma alterado para **{language}**. As novas mensagens do bot neste servidor usarão este idioma.",
         "language_manager_only": "Somente gerentes do servidor podem mudar o idioma do servidor.",
         "language_server_only": "A configuração de idioma só está disponível dentro de um servidor.",
-        "language_select": "Escolha o idioma das mensagens",
     },
     "es": {
         "language": "Idioma",
-        "language_title": "Idioma de King XF",
-        "language_description": "Elige el idioma que King XF debe usar en los nuevos mensajes de este servidor. Los mensajes existentes no se modifican.",
-        "language_current": "Idioma actual",
-        "language_saved": "King XF ahora usará **{language}** para los nuevos mensajes de este servidor.",
+        "language_saved_public": "Idioma cambiado a **{language}**. Los nuevos mensajes del bot en este servidor usarán este idioma.",
         "language_manager_only": "Solo los administradores del servidor pueden cambiar el idioma.",
         "language_server_only": "La configuración de idioma solo está disponible dentro de un servidor.",
-        "language_select": "Elige el idioma de salida",
     },
 }
 
@@ -101,58 +155,129 @@ def is_server_manager(interaction: discord.Interaction) -> bool:
     )
 
 
+def language_embed(guild_id: int, page: int = 0) -> discord.Embed:
+    # Admin UI is intentionally always in Portuguese (ephemeral/private).
+    current = language_for(guild_id)
+    total_pages = _page_count()
+    page = max(0, min(page, total_pages - 1))
+    start = page * PAGE_SIZE + 1
+    end = min(len(LANGUAGE_CODES), (page + 1) * PAGE_SIZE)
+    embed = discord.Embed(title="Idioma do Bot", color=discord.Color.blurple())
+    embed.description = (
+        "Escolha o idioma que o bot deve usar nas **novas mensagens públicas/comandos** deste servidor.\n"
+        "Mensagens privadas (ephemeral) do painel continuam em português."
+    )
+    embed.add_field(name="Idioma atual", value=f"{LANGUAGES[current]} (`{current}`)", inline=False)
+    embed.add_field(name="Idiomas disponíveis", value=str(len(LANGUAGES)), inline=True)
+    embed.add_field(name="Página", value=f"{page + 1}/{total_pages} ({start}-{end})", inline=True)
+    embed.set_footer(text="King XF • use o seletor abaixo para mudar o idioma")
+    return embed
+
+
 class LanguageSelect(discord.ui.Select):
-    def __init__(self, guild_id: int):
+    def __init__(self, guild_id: int, page: int = 0):
         self.guild_id = guild_id
+        self.page = page
         current = language_for(guild_id)
+        codes = LANGUAGE_CODES[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
+        options = [
+            discord.SelectOption(
+                label=LANGUAGES[code][:100],
+                value=code,
+                description=code,
+                default=(code == current),
+            )
+            for code in codes
+        ]
         super().__init__(
-            placeholder=text(guild_id, "language_select"),
+            placeholder="Selecione o idioma de saída do bot",
             min_values=1,
             max_values=1,
-            options=[
-                discord.SelectOption(label=label, value=code, default=code == current)
-                for code, label in LANGUAGES.items()
-            ],
+            options=options,
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
         if not is_server_manager(interaction):
-            await interaction.response.send_message(text(self.guild_id, "language_manager_only"), ephemeral=True)
+            await interaction.response.send_message(
+                "Somente gerentes do servidor podem mudar o idioma do servidor.",
+                ephemeral=True,
+            )
             return
         language = self.values[0]
         set_language(self.guild_id, language)
+        page = _page_for_language(language)
         await interaction.response.edit_message(
-            embed=language_embed(self.guild_id), view=LanguagePickerView(self.guild_id)
+            embed=language_embed(self.guild_id, page),
+            view=LanguagePickerView(self.guild_id, page),
         )
         await interaction.followup.send(
-            text(self.guild_id, "language_saved", language=LANGUAGES[language]), ephemeral=True
+            f"Idioma salvo: **{LANGUAGES[language]}** (`{language}`). As novas mensagens públicas do bot usarão este idioma.",
+            ephemeral=True,
         )
 
 
 class LanguagePickerView(discord.ui.View):
-    def __init__(self, guild_id: int):
+    def __init__(self, guild_id: int, page: int = 0):
         super().__init__(timeout=300)
-        self.add_item(LanguageSelect(guild_id))
+        self.guild_id = guild_id
+        self.page = max(0, min(page, _page_count() - 1))
+        self.add_item(LanguageSelect(guild_id, self.page))
+        self._sync_buttons()
 
+    def _sync_buttons(self) -> None:
+        total = _page_count()
+        for child in self.children:
+            if isinstance(child, discord.ui.Button):
+                if child.custom_id == "lang_prev":
+                    child.disabled = self.page <= 0
+                elif child.custom_id == "lang_next":
+                    child.disabled = self.page >= total - 1
 
-def language_embed(guild_id: int) -> discord.Embed:
-    embed = discord.Embed(title=text(guild_id, "language_title"), color=discord.Color.blurple())
-    embed.description = text(guild_id, "language_description")
-    embed.add_field(name=text(guild_id, "language_current"), value=LANGUAGES[language_for(guild_id)], inline=False)
-    return embed
+    @discord.ui.button(label="◀ Anterior", style=discord.ButtonStyle.secondary, custom_id="lang_prev", row=1)
+    async def prev_page(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not is_server_manager(interaction):
+            await interaction.response.send_message(
+                "Somente gerentes do servidor podem mudar o idioma do servidor.",
+                ephemeral=True,
+            )
+            return
+        self.page = max(0, self.page - 1)
+        await interaction.response.edit_message(
+            embed=language_embed(self.guild_id, self.page),
+            view=LanguagePickerView(self.guild_id, self.page),
+        )
+
+    @discord.ui.button(label="Próxima ▶", style=discord.ButtonStyle.secondary, custom_id="lang_next", row=1)
+    async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not is_server_manager(interaction):
+            await interaction.response.send_message(
+                "Somente gerentes do servidor podem mudar o idioma do servidor.",
+                ephemeral=True,
+            )
+            return
+        self.page = min(_page_count() - 1, self.page + 1)
+        await interaction.response.edit_message(
+            embed=language_embed(self.guild_id, self.page),
+            view=LanguagePickerView(self.guild_id, self.page),
+        )
 
 
 class LanguageButton(discord.ui.Button):
     def __init__(self, guild_id: int):
-        super().__init__(label=text(guild_id, "language"), emoji="🌐", style=discord.ButtonStyle.secondary)
+        super().__init__(label="Idioma", emoji="🌐", style=discord.ButtonStyle.secondary)
         self.guild_id = guild_id
 
     async def callback(self, interaction: discord.Interaction) -> None:
         if not is_server_manager(interaction):
-            await interaction.response.send_message(text(self.guild_id, "language_manager_only"), ephemeral=True)
+            await interaction.response.send_message(
+                "Somente gerentes do servidor podem mudar o idioma do servidor.",
+                ephemeral=True,
+            )
             return
         await interaction.response.send_message(
-            embed=language_embed(self.guild_id), view=LanguagePickerView(self.guild_id), ephemeral=True
+            embed=language_embed(self.guild_id, _page_for_language(language_for(self.guild_id))),
+            view=LanguagePickerView(self.guild_id, _page_for_language(language_for(self.guild_id))),
+            ephemeral=True,
         )
 
 

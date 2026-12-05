@@ -471,7 +471,7 @@ class SorteioCog(commands.Cog):
     async def finish_sorteio(self, message_id: str, guild_id: int) -> str:
         async with self._lock_for(message_id):                 # req 4 same lock
             return await self._finish_locked(message_id, guild_id)
-
+        
     async def _finish_locked(self, message_id: str, guild_id: int) -> str:
         record = self._sorteios().get(message_id)
         if not record: return "Sorteio não encontrado."
