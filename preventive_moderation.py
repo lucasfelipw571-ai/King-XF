@@ -348,11 +348,60 @@ class ConfirmLockdownView(discord.ui.View):
         await interaction.response.edit_message(content="Lockdown cancelado.", embed=None, view=None)
 
 
+class PreventActionSelect(discord.ui.Select):
+    def __init__(self, cog: "PreventiveModerationCog", guild_id: int):
+        self.cog = cog
+        self.guild_id = guild_id
+        options = [
+            discord.SelectOption(label="Limites", value="limits", emoji="📏", description="Mensagens, segundos, entradas e janela"),
+            discord.SelectOption(label="Palavras e links", value="words", emoji="🔗", description="Palavras bloqueadas e links permitidos"),
+            discord.SelectOption(label="Punição", value="punishment", emoji="🛡️", description="Ação automática e duração"),
+            discord.SelectOption(label="Canal de log", value="log_channel", emoji="📢", description="Definir canal de logs"),
+            discord.SelectOption(label="Limpar canal de log", value="clear_log", emoji="🧹", description="Remover canal de logs"),
+            discord.SelectOption(label="Ativar/Desativar", value="toggle", emoji="✅", description="Ligar/desligar proteção"),
+            discord.SelectOption(label="Anti-spam", value="toggle_spam", emoji="💬", description="Ativar/desativar anti-spam"),
+            discord.SelectOption(label="Anti-raid", value="toggle_raid", emoji="🚨", description="Ativar/desativar anti-raid"),
+            discord.SelectOption(label="Bloquear links", value="toggle_links", emoji="🔗", description="Ativar/desativar bloqueio de links"),
+            discord.SelectOption(label="Bloquear convites", value="toggle_invites", emoji="📨", description="Ativar/desativar bloqueio de convites"),
+        ]
+        super().__init__(placeholder="Escolha uma configuração de proteção...", min_values=1, max_values=1, options=options)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        view = self.view
+        if not isinstance(view, PreventDashboard) or not await view.manager(interaction):
+            return
+        action = self.values[0]
+        config = self.cog.config(self.guild_id)
+        if action == "limits":
+            await interaction.response.send_modal(LimitsModal(self.cog, self.guild_id)); return
+        if action == "words":
+            await interaction.response.send_modal(WordsModal(self.cog, self.guild_id)); return
+        if action == "punishment":
+            await interaction.response.send_modal(PunishmentModal(self.cog, self.guild_id)); return
+        if action == "log_channel":
+            await interaction.response.send_message("Select the channel where anti-spam/anti-raid logs should be sent.", view=LogChannelView(self.cog, self.guild_id), ephemeral=True); return
+        if action == "clear_log":
+            config["log_channel_id"] = 0
+        elif action == "toggle":
+            config["enabled"] = not bool(config.get("enabled", True))
+        elif action == "toggle_spam":
+            config["spam_enabled"] = not bool(config.get("spam_enabled", True))
+        elif action == "toggle_raid":
+            config["raid_enabled"] = not bool(config.get("raid_enabled", True))
+        elif action == "toggle_links":
+            config["block_links"] = not bool(config.get("block_links", False))
+        elif action == "toggle_invites":
+            config["block_invites"] = not bool(config.get("block_invites", False))
+        self.cog.save()
+        await interaction.response.edit_message(embed=self.cog.dashboard_embed(self.guild_id), view=PreventDashboard(self.cog, self.guild_id))
+
+
 class PreventDashboard(discord.ui.View):
     def __init__(self, cog: "PreventiveModerationCog", guild_id: int):
         super().__init__(timeout=300)
         self.cog = cog
         self.guild_id = guild_id
+        self.add_item(PreventActionSelect(cog, guild_id))
         add_language_button(self, guild_id)
 
     async def manager(self, interaction: discord.Interaction) -> bool:
@@ -360,81 +409,6 @@ class PreventDashboard(discord.ui.View):
             await interaction.response.send_message("Somente gerentes podem alterar a moderação.", ephemeral=True)
             return False
         return True
-
-    @discord.ui.button(label="Limites", style=discord.ButtonStyle.primary, row=0)
-    async def limits(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(LimitsModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Palavras e links", style=discord.ButtonStyle.secondary, row=0)
-    async def words(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(WordsModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Cargos e canais", style=discord.ButtonStyle.secondary, row=0)
-    async def access(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(AccessModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Ativar / Desativar", style=discord.ButtonStyle.secondary, row=0)
-    async def toggle(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if not await self.manager(interaction):
-            return
-        config = self.cog.config(self.guild_id)
-        config["enabled"] = not config.get("enabled", True)
-        self.cog.save()
-        await interaction.response.edit_message(
-            embed=self.cog.dashboard_embed(self.guild_id),
-            view=PreventDashboard(self.cog, self.guild_id),
-        )
-
-    @discord.ui.button(label="Raid lockdown", style=discord.ButtonStyle.danger, row=1)
-    async def lockdown(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if not await self.manager(interaction):
-            return
-        await interaction.response.send_message(
-            embed=discord.Embed(
-                title="Confirmar lockdown",
-                description="All text channels the bot can edit will have sending blocked for @everyone.",
-                color=discord.Color.orange(),
-            ),
-            view=ConfirmLockdownView(self.cog, self.guild_id, interaction.user.id),
-            ephemeral=True,
-        )
-
-    @discord.ui.button(label="Reabrir canais", style=discord.ButtonStyle.success, row=1)
-    async def unlock(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if not await self.manager(interaction) or interaction.guild is None:
-            return
-        changed, failed = await self.cog.unlock_guild(interaction.guild, interaction.user.id)
-        await interaction.response.send_message(
-            f"Canais restaurados: **{changed}**. Falhas: **{failed}**.", ephemeral=True
-        )
-
-    @discord.ui.button(label="Estatísticas", style=discord.ButtonStyle.secondary, row=1)
-    async def stats(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.send_message(
-            embed=self.cog.stats_embed(self.guild_id, interaction.guild), ephemeral=True
-        )
-
-    @discord.ui.button(label="Últimos casos", style=discord.ButtonStyle.secondary, row=1)
-    async def cases(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.send_message(
-            embed=self.cog.cases_embed(self.guild_id), ephemeral=True
-        )
-
-    @discord.ui.button(label="Raid", style=discord.ButtonStyle.secondary, row=2)
-    async def raid(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(RaidModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Atualizar", style=discord.ButtonStyle.secondary, row=2)
-    async def refresh(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.edit_message(
-            embed=self.cog.dashboard_embed(self.guild_id),
-            view=PreventDashboard(self.cog, self.guild_id),
-        )
-
 
 class PreventiveModerationCog(commands.Cog):
     def __init__(self, bot: commands.Bot):

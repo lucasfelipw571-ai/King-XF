@@ -456,80 +456,58 @@ class InviteLogChannelSelect(discord.ui.ChannelSelect):
         )
 
 
+class InviteActionSelect(discord.ui.Select):
+    def __init__(self, cog: InviteTrackerCog):
+        self.cog = cog
+        options = [
+            discord.SelectOption(label="Limpar canal", value="clear", emoji="🧹", description="Remover canal de logs de convites"),
+            discord.SelectOption(label="Atualizar convites", value="refresh", emoji="🔄", description="Sincronizar cache de convites"),
+            discord.SelectOption(label="Ver painel", value="show", emoji="📊", description="Atualizar painel"),
+            discord.SelectOption(label="Prévia embed", value="preview", emoji="👀", description="Ver exemplo do embed de entrada"),
+        ]
+        super().__init__(placeholder="Escolha uma ação de convites...", min_values=1, max_values=1, options=options)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message("Use this in a server.", ephemeral=True); return
+        action = self.values[0]
+        if action == "clear":
+            if not can_manage_invites(interaction):
+                await interaction.response.send_message("Only server managers can change invite settings.", ephemeral=True); return
+            config = self.cog.guild_data(interaction.guild.id)
+            config["log_channel_id"] = 0
+            self.cog.save()
+            await interaction.response.edit_message(embed=make_dashboard_embed(self.cog, interaction.guild), view=InviteDashboardView(self.cog))
+        elif action == "refresh":
+            if not can_manage_invites(interaction):
+                await interaction.response.send_message("Only server managers can refresh invite data.", ephemeral=True); return
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            ok = await self.cog.refresh_invites(interaction.guild)
+            if not ok:
+                await interaction.followup.send("I could not read current invites. Check my Manage Server permission.", ephemeral=True); return
+            await interaction.followup.send("Invite cache updated.", ephemeral=True)
+            try:
+                await interaction.message.edit(embed=make_dashboard_embed(self.cog, interaction.guild), view=InviteDashboardView(self.cog))
+            except discord.HTTPException:
+                pass
+        elif action == "show":
+            await interaction.response.edit_message(embed=make_dashboard_embed(self.cog, interaction.guild), view=InviteDashboardView(self.cog))
+        elif action == "preview":
+            if not isinstance(interaction.user, discord.Member):
+                await interaction.response.send_message("Use this in a server.", ephemeral=True); return
+            record = {"inviter_id": interaction.user.id, "invite_code": "sample123", "fake": False}
+            embed = self.cog.join_embed(interaction.guild, interaction.user, record)
+            embed.timestamp = discord.utils.utcnow()
+            embed.set_thumbnail(url=interaction.user.display_avatar.url)
+            await interaction.response.send_message(content="Preview of the member-join embed:", embed=embed, ephemeral=True)
+
+
 class InviteDashboardView(discord.ui.View):
     def __init__(self, cog: InviteTrackerCog) -> None:
         super().__init__(timeout=600)
         self.cog = cog
         self.add_item(InviteLogChannelSelect(cog))
-
-    @discord.ui.button(label="Limpar canal", emoji="🧹", style=discord.ButtonStyle.secondary, row=1)
-    async def clear_log_channel(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if interaction.guild is None or not can_manage_invites(interaction):
-            await interaction.response.send_message("Only server managers can change invite settings.", ephemeral=True)
-            return
-        config = self.cog.guild_data(interaction.guild.id)
-        config["log_channel_id"] = 0
-        self.cog.save()
-        await interaction.response.edit_message(
-            embed=make_dashboard_embed(self.cog, interaction.guild),
-            view=self,
-        )
-
-    @discord.ui.button(label="Atualizar convites", emoji="🔄", style=discord.ButtonStyle.primary, row=1)
-    async def refresh_invites(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if interaction.guild is None or not can_manage_invites(interaction):
-            await interaction.response.send_message("Only server managers can use this dashboard.", ephemeral=True)
-            return
-        if not await self.cog.sync_guild(interaction.guild):
-            await interaction.response.send_message(
-                "I could not read server invites. Check the bot's Manage Channels permission.",
-                ephemeral=True,
-            )
-            return
-        await interaction.response.edit_message(
-            embed=make_dashboard_embed(self.cog, interaction.guild),
-            view=self,
-        )
-
-    @discord.ui.button(label="Personalizar entrada", emoji="🟢", style=discord.ButtonStyle.success, row=2)
-    async def customize_join(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if interaction.guild is None or not can_manage_invites(interaction):
-            await interaction.response.send_message(
-                "Only server managers can customize invite embeds.", ephemeral=True
-            )
-            return
-        await interaction.response.send_modal(
-            InviteEmbedSettingsModal(self.cog, interaction.guild.id)
-        )
-
-    @discord.ui.button(label="Pré-visualizar entrada", emoji="👁️", style=discord.ButtonStyle.secondary, row=3)
-    async def preview_join(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if interaction.guild is None or not can_manage_invites(interaction):
-            await interaction.response.send_message(
-                "Only server managers can use this dashboard.", ephemeral=True
-            )
-            return
-        record = {
-            "inviter_id": interaction.user.id,
-            "invite_code": "sample123",
-            "fake": False,
-        }
-        embed = self.cog.join_embed(interaction.guild, interaction.user, record)
-        embed.timestamp = discord.utils.utcnow()
-        embed.set_thumbnail(url=interaction.user.display_avatar.url)
-        await interaction.response.send_message(
-            content="Preview of the member-join embed:",
-            embed=embed,
-            ephemeral=True,
-        )
+        self.add_item(InviteActionSelect(cog))
 
 async def setup(bot: commands.Bot) -> None:
     await bot.add_cog(InviteTrackerCog(bot))

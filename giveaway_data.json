@@ -1,0 +1,265 @@
+{
+  "giveaways": {
+    "1580117682710257671": {
+      "guild_id": 1320913110982197318,
+      "channel_id": 1578239831471825028,
+      "message_id": 1580117682710257671,
+      "host_id": 863102876032827492,
+      "prize": "500 coins",
+      "description": "",
+      "winners_count": 1,
+      "ends_at": 1796799865,
+      "created_at": 1796799805,
+      "coin_enabled": true,
+      "coin_amount": 500,
+      "coin_winners": 1,
+      "participants": [
+        863102876032827492
+      ],
+      "ended": true,
+      "winners": [
+        863102876032827492
+      ],
+      "coin_awarded": true,
+      "coin_winner_ids": [
+        863102876032827492
+      ],
+      "ended_at": 1796799867,
+      "end_reason": "Tempo encerrado"
+    },
+    "1580392372876083243": {
+      "guild_id": 1320913110982197318,
+      "channel_id": 1573418882784428243,
+      "message_id": 1580392372876083243,
+      "host_id": 863102876032827492,
+      "prize": "cargo",
+      "description": "Flavio Bolsonaro",
+      "winners_count": 1,
+      "ends_at": 1796865357,
+      "created_at": 1796865297,
+      "coin_enabled": false,
+      "coin_amount": 0,
+      "coin_winners": 1,
+      "participants": [
+        863102876032827492
+      ],
+      "ended": true,
+      "winners": [
+        863102876032827492
+      ],
+      "coin_awarded": false,
+      "ended_at": 1796865368,
+      "end_reason": "Tempo encerrado",
+      "delivery_announcement_message_id": 1580673568692240427,
+      "delivery_prompt_posted_at": 1796932346,
+      "updated_at": 1796932346
+    },
+    "1580395140554686515": {
+      "guild_id": 1320913110982197318,
+      "channel_id": 1566539305168675107,
+      "message_id": 1580395140554686515,
+      "host_id": 863102876032827492,
+      "prize": "test",
+      "description": "test",
+      "winners_count": 1,
+      "ends_at": 1796866080,
+      "created_at": 1796865960,
+      "coin_enabled": true,
+      "coin_amount": 10,
+      "coin_winners": 10,
+      "participants": [
+        863102876032827492,
+        1515454143773282356,
+        1377490705177514056
+      ],
+      "ended": true,
+      "winners": [
+        863102876032827492
+      ],
+      "coin_awarded": true,
+      "coin_winner_ids": [
+        863102876032827492,
+        1515454143773282356,
+        1377490705177514056
+      ],
+      "ended_at": 1796866088,
+      "end_reason": "Tempo encerrado"
+    },
+    "1580403007307251909": {
+      "guild_id": 1320913110982197318,
+      "channel_id": 1578239831471825028,
+      "host_id": 863102876032827492,
+      "prize": "test",
+      "description": "Sem descrição.",
+      "winners_count": 1,
+      "duration_seconds": 60,
+      "ends_at": 1796867895,
+      "created_at": 1796867835,
+      "updated_at": 1796932088,
+      "ended": true,
+      "participants": [],
+      "winners": [],
+      "coin_enabled": false,
+      "coin_amount": 0,
+      "coin_winners": 0,
+      "coin_awarded": false,
+      "coin_winner_ids": [],
+      "delivery_confirmed": false,
+      "message_id": 1580403007307251909,
+      "ended_at": 1796932088,
+      "finalize_reason": "Tempo encerrado"
+    },
+    "1580406187252392062": {
+      "guild_id": 1320913110982197318,
+      "channel_id": 1578239831471825028,
+      "host_id": 863102876032827492,
+      "prize": "test",
+      "description": "test",
+      "winners_count": 1,
+      "duration_seconds": 60,
+      "ends_at": 1796868654,
+      "created_at": 1796868594,
+      "updated_at": 1796932090,
+      "ended": true,
+      "participants": [],
+      "winners": [],
+      "coin_enabled": false,
+      "coin_amount": 0,
+      "coin_winners": 0,
+      "coin_awarded": false,
+      "coin_winner_ids": [],
+      "delivery_confirmed": false,
+      "message_id": 1580406187252392062,
+      "ended_at": 1796932090,
+      "finalize_reason": "Tempo encerrado"
+    },
+    "1580419618529611807": {
+      "guild_id": 1320913110982197318,
+      "channel_id": 1578239831471825028,
+      "host_id": 863102876032827492,
+      "prize": "test",
+      "description": "Sem descrição.",
+      "winners_count": 1,
+      "duration_seconds": 60,
+      "ends_at": 1796871855,
+      "created_at": 1796871795,
+      "updated_at": 1797174742,
+      "ended": true,
+      "participants": [
+        863102876032827492
+      ],
+      "winners": [
+        863102876032827492
+      ],
+      "coin_enabled": false,
+      "coin_amount": 0,
+      "coin_winners": 0,
+      "coin_awarded": false,
+      "coin_winner_ids": [],
+      "delivery_confirmed": false,
+      "message_id": 1580419618529611807,
+      "ended_at": 1796932091,
+      "finalize_reason": "Tempo encerrado",
+      "delivery_announcement_message_id": 1581690247207452933,
+      "delivery_prompt_posted_at": 1797174742
+    },
+    "1580673225787052094": {
+      "guild_id": 1320913110982197318,
+      "channel_id": 1578239831471825028,
+      "host_id": 863102876032827492,
+      "prize": "500 coins test",
+      "description": "Sem descrição.",
+      "winners_count": 1,
+      "duration_seconds": 60,
+      "ends_at": 1796932322,
+      "created_at": 1796932262,
+      "updated_at": 1796932327,
+      "ended": true,
+      "participants": [
+        863102876032827492
+      ],
+      "winners": [
+        863102876032827492
+      ],
+      "coin_enabled": true,
+      "coin_amount": 500,
+      "coin_winners": 1,
+      "coin_awarded": true,
+      "coin_winner_ids": [
+        863102876032827492
+      ],
+      "delivery_confirmed": false,
+      "message_id": 1580673225787052094,
+      "ended_at": 1796932327,
+      "finalize_reason": "Tempo encerrado"
+    },
+    "1581192727435943997": {
+      "guild_id": 1320913110982197318,
+      "channel_id": 1578239831471825028,
+      "host_id": 863102876032827492,
+      "prize": "Test",
+      "description": "Sem descrição.",
+      "winners_count": 1,
+      "duration_seconds": 600,
+      "ends_at": 1797056716,
+      "created_at": 1797056116,
+      "updated_at": 1797056717,
+      "ended": true,
+      "participants": [
+        863102876032827492
+      ],
+      "participant_entries": {
+        "863102876032827492": 1
+      },
+      "role_bonus_entries": {},
+      "winners": [
+        863102876032827492
+      ],
+      "coin_enabled": true,
+      "coin_amount": 10,
+      "coin_winners": 1,
+      "coin_awarded": true,
+      "coin_winner_ids": [
+        863102876032827492
+      ],
+      "delivery_confirmed": false,
+      "message_id": 1581192727435943997,
+      "ended_at": 1797056717,
+      "finalize_reason": "Tempo encerrado"
+    },
+    "1581193055568920577": {
+      "guild_id": 1320913110982197318,
+      "channel_id": 1578239831471825028,
+      "host_id": 863102876032827492,
+      "prize": "Test",
+      "description": "Sem descrição.",
+      "winners_count": 1,
+      "duration_seconds": 60,
+      "ends_at": 1797056261,
+      "created_at": 1797056201,
+      "updated_at": 1797056281,
+      "ended": true,
+      "participants": [
+        863102876032827492
+      ],
+      "participant_entries": {
+        "863102876032827492": 1
+      },
+      "role_bonus_entries": {},
+      "winners": [
+        863102876032827492
+      ],
+      "coin_enabled": false,
+      "coin_amount": 0,
+      "coin_winners": 0,
+      "coin_awarded": false,
+      "coin_winner_ids": [],
+      "delivery_confirmed": false,
+      "message_id": 1581193055568920577,
+      "ended_at": 1797056277,
+      "finalize_reason": "Tempo encerrado",
+      "delivery_announcement_message_id": 1581193388517228639,
+      "delivery_prompt_posted_at": 1797056281
+    }
+  }
+}

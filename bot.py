@@ -98,25 +98,35 @@ class KingXF(commands.Bot):
         for extension in (
             "language_system",
             "ticket_system",
-            "giveaway_system",
             "invite_tracker",
             "welcome_system",
             "embed_editor",
             "gamification_system",
             "economy_system",
-            "sorteio_system",
             "server_tools",
             "preventive_moderation",
             "ai_tools",
             "user_memory",
             "python_academy",
+            "giveaway_system",
+            "dropdown_menus",
         ):
             try:
                 await self.load_extension(extension)
             except Exception as exc:
                 print(f"Failed to load {extension}: {type(exc).__name__}: {exc}")
 
+        self._consolidate_tree()
         await self.sync_commands()
+
+    def _consolidate_tree(self) -> None:
+        # Keep only /dropdashbord as the central hub (dropdown features live inside it).
+        keep = {"dropdashbord"}
+        for cmd in list(self.tree.get_commands()):
+            if cmd.name not in keep:
+                self.tree.remove_command(cmd.name)
+        if not self.tree.get_command("dropdashbord"):
+            self.tree.add_command(dropdashbord)
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -149,9 +159,10 @@ async def on_app_command_error(
         pass
 
 
-@bot.tree.command(name="sync", description="Sincronizar os comandos com o Discord.")
-@app_commands.checks.has_permissions(administrator=True)
-async def sync_commands(interaction: discord.Interaction) -> None:
+async def _dd_sync(interaction: discord.Interaction) -> None:
+    if not interaction.user.guild_permissions.administrator:
+        await interaction.response.send_message("Apenas administradores podem sincronizar comandos.", ephemeral=True)
+        return
     await interaction.response.defer(ephemeral=True, thinking=True)
     count = await bot.sync_commands()
     if count:
@@ -258,193 +269,124 @@ async def send_moderation_log(
         pass
 
 
-@bot.tree.command(name="poll", description="Create a poll with reaction voting.")
-@app_commands.describe(
-    title="The poll question",
-    options="Enter 2 to 10 options separated by |",
-)
-async def poll(interaction: discord.Interaction, title: str, options: str) -> None:
-    choices = [item.strip() for item in options.split("|") if item.strip()]
-
-    if not 2 <= len(choices) <= 10:
-        await interaction.response.send_message(
-            "Please provide 2 to 10 options, separated by the | symbol.",
-            ephemeral=True,
+async def _dd_poll(interaction: discord.Interaction, title: str, options: str) -> None:
+    if not interaction_has_permission(interaction, "manage_messages"):
+        await send_interaction_error(
+            interaction,
+            "You need the `Manage Messages` permission to create a poll.",
         )
         return
 
-    if len(title) > 250 or any(len(item) > 100 for item in choices):
-        await interaction.response.send_message(
-            "The title can be up to 250 characters and each option up to 100.",
-            ephemeral=True,
-        )
+    raw_options = [option.strip() for option in options.split("|") if option.strip()]
+    seen: set[str] = set()
+    poll_options: list[str] = []
+    for option in raw_options:
+        key = option.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        poll_options.append(option)
+
+    if len(poll_options) < 2:
+        await send_interaction_error(interaction, "Enter at least 2 unique poll options separated by `|`.")
         return
+    if len(poll_options) > 10:
+        await send_interaction_error(interaction, "Polls support a maximum of 10 options.")
+        return
+
+    labels = ["1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9.", "10."]
+    reactions = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
+    lines = [f"{labels[index]} {option}" for index, option in enumerate(poll_options)]
 
     embed = discord.Embed(
-        title=title,
-        description="Vote by reacting below:",
-        color=discord.Color.blurple(),
+        title=title[:256],
+        description="\n".join(lines),
+        color=discord.Color.blue(),
     )
-    for emoji, choice in zip(VOTE_EMOJIS, choices):
-        embed.add_field(name=emoji, value=choice, inline=False)
+    embed.set_footer(text="Vote by reacting below.")
 
     await interaction.response.send_message(embed=embed)
     message = await interaction.original_response()
-
-    try:
-        for emoji in VOTE_EMOJIS[:len(choices)]:
-            await message.add_reaction(emoji)
-    except discord.Forbidden:
-        await interaction.followup.send(
-            "The poll was created, but I need the Add Reactions permission.",
-            ephemeral=True,
-        )
+    for index in range(len(poll_options)):
+        try:
+            await message.add_reaction(reactions[index])
+        except discord.HTTPException:
+            break
 
 
-@bot.tree.command(name="request", description="Send a request to the server staff.")
-@app_commands.describe(text="Describe what you are requesting.")
-async def request(interaction: discord.Interaction, text: str) -> None:
+async def _dd_request(interaction: discord.Interaction, text: str) -> None:
     if interaction.guild is None:
         await interaction.response.send_message(
-            "Please use this command inside the server.", ephemeral=True
+            "This command can only be used in a server.", ephemeral=True
         )
         return
 
-    if not STAFF_CHANNEL_ID:
+    ticket_cog = bot.get_cog("TicketCog")
+    if ticket_cog is None:
         await interaction.response.send_message(
-            "The staff channel has not been configured yet.", ephemeral=True
+            "The request system is not available right now.", ephemeral=True
         )
         return
 
-    text = text.strip()
-    if not text or len(text) > 1000:
-        await interaction.response.send_message(
-            "Please enter a request with up to 1,000 characters.", ephemeral=True
-        )
-        return
-
-    channel = bot.get_channel(STAFF_CHANNEL_ID)
-    if channel is None:
-        try:
-            channel = await bot.fetch_channel(STAFF_CHANNEL_ID)
-        except discord.HTTPException:
-            channel = None
-
-    if channel is None or getattr(channel, "guild", None) is None:
-        await interaction.response.send_message(
-            "I could not find the staff channel. Please check its configured ID.",
-            ephemeral=True,
-        )
-        return
-
-    if channel.guild.id != interaction.guild.id:
-        await interaction.response.send_message(
-            "The configured staff channel does not belong to this server.",
-            ephemeral=True,
-        )
-        return
-
-    embed = discord.Embed(
-        title="New Member Request",
-        description=text,
-        color=discord.Color.gold(),
+    thread, error = await ticket_cog.create_ticket_thread(
+        interaction.guild,
+        interaction.user,
+        "Staff Request",
+        text,
     )
-    embed.add_field(name="Submitted by", value=interaction.user.display_name)
-    embed.add_field(name="Server", value=interaction.guild.name)
-
-    try:
-        await channel.send(
-            embed=embed,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-    except discord.Forbidden:
-        await interaction.response.send_message(
-            "I do not have permission to post in the staff channel.",
-            ephemeral=True,
-        )
-        return
-    except discord.HTTPException:
-        await interaction.response.send_message(
-            "Discord could not accept the request right now. Please try again later.",
-            ephemeral=True,
-        )
+    if error is not None:
+        await interaction.response.send_message(error, ephemeral=True)
         return
 
     await interaction.response.send_message(
-        "Your request has been sent to the staff team.", ephemeral=True
-    )
-
-
-@bot.tree.command(
-    name="setcommand",
-    description="Create or update a custom King XF command.",
-)
-@app_commands.describe(
-    name="Short command name, such as rules or schedule",
-    response="The message King XF will send",
-)
-async def set_command(
-    interaction: discord.Interaction,
-    name: str,
-    response: str,
-) -> None:
-    if (
-        interaction.guild is None
-        or not isinstance(interaction.user, discord.Member)
-        or not interaction.user.guild_permissions.manage_guild
-    ):
-        await interaction.response.send_message(
-            "Only server managers can create custom commands.",
-            ephemeral=True,
-        )
-        return
-
-    name = name.lower().strip()
-    response = response.strip()
-
-    if not re.fullmatch(r"[a-z0-9_-]{1,32}", name):
-        await interaction.response.send_message(
-            "Use 1 to 32 lowercase letters, numbers, hyphens, or underscores.",
-            ephemeral=True,
-        )
-        return
-
-    if not response or len(response) > 1500:
-        await interaction.response.send_message(
-            "The response must be between 1 and 1,500 characters.",
-            ephemeral=True,
-        )
-        return
-
-    custom_commands = load_custom_commands()
-    custom_commands[name] = response
-    save_custom_commands(custom_commands)
-
-    await interaction.response.send_message(
-        f"Command `/{name}` saved. Use `/custom name:{name}` to run it.",
+        f"Your request was sent to the staff. Ticket: {thread.mention}",
         ephemeral=True,
     )
 
 
-@bot.tree.command(name="custom", description="Show a saved custom command.")
-@app_commands.describe(name="The name of the saved command")
-async def custom(interaction: discord.Interaction, name: str) -> None:
-    response = load_custom_commands().get(name.lower().strip())
-
-    if response is None:
+async def _dd_setcommand(interaction: discord.Interaction, name: str, response: str) -> None:
+    if not is_owner(interaction.user):
         await interaction.response.send_message(
-            "I could not find that custom command.", ephemeral=True
+            "Only the bot owner can manage custom commands.",
+            ephemeral=True,
         )
         return
 
-    await interaction.response.send_message(
-        response,
-        allowed_mentions=discord.AllowedMentions.none(),
+    if interaction.guild is None:
+        await interaction.response.send_message(
+            "This command can only be used in a server.",
+            ephemeral=True,
+        )
+        return
+
+    saved_name = save_custom_command(interaction.guild.id, name, response)
+    embed = build_message_embed(
+        "Custom command saved",
+        f"Saved `/{saved_name}` for this server.",
     )
+    await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
-@bot.tree.command(name="commands", description="List the custom commands.")
-async def list_custom_commands(interaction: discord.Interaction) -> None:
+async def _dd_custom(interaction: discord.Interaction, name: str) -> None:
+    if interaction.guild is None:
+        await interaction.response.send_message(
+            "This command can only be used in a server.",
+            ephemeral=True,
+        )
+        return
+
+    response = get_custom_command(interaction.guild.id, name)
+    if response is None:
+        await interaction.response.send_message(
+            "That custom command does not exist.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.send_message(response)
+
+
+async def _dd_commands(interaction: discord.Interaction) -> None:
     custom_commands = load_custom_commands()
 
     if not custom_commands:
@@ -462,1024 +404,827 @@ async def list_custom_commands(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(message, ephemeral=True)
 
 
-@bot.tree.command(name="allcommands", description="List every slash command registered in King XF.")
-async def list_all_commands(interaction: discord.Interaction) -> None:
-    groups: dict[str, list[str]] = {}
-    for command in sorted(bot.tree.get_commands(), key=lambda item: item.name):
-        binding = getattr(command, "binding", None)
-        group_name = getattr(binding, "qualified_name", None)
-        if not group_name:
-            group_name = getattr(binding, "name", None) or getattr(binding, "__class__", type("X", (), {})).__name__
-        if group_name in {"KingXF", "Bot"}:
-            group_name = "Geral"
-        groups.setdefault(str(group_name), []).append(f"`/{command.name}`")
-
-    embed = discord.Embed(title="Comandos do King XF", color=discord.Color.blurple())
-    total = sum(len(items) for items in groups.values())
-    embed.description = f"{total} comandos registrados."
-    for group_name in sorted(groups):
-        embed.add_field(
-            name=group_name,
-            value=" ".join(groups[group_name]),
-            inline=False,
-        )
-    await interaction.response.send_message(embed=embed, ephemeral=True)
-
-
-def make_dashboard_embed(guild: discord.Guild | None) -> discord.Embed:
-    embed = discord.Embed(
-        title="Painel do King XF",
-        description="Quick control panel for your server.",
-        color=discord.Color.blurple(),
-        timestamp=discord.utils.utcnow(),
-    )
-
-    embed.add_field(
-        name="Comandos da comunidade",
-        value=(
-            "`/poll` — criar uma enquete\n"
-            "`/request` — enviar uma solicitação à equipe\n"
-            "`/custom` — usar uma resposta personalizada salva\n"
-            "`/commands` — listar respostas personalizadas"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="Comando da equipe",
-        value="`/setcommand` — criar ou atualizar uma resposta personalizada (somente gerentes)",
-        inline=False,
-    )
-    embed.add_field(
-        name="Moderação",
-        value="`/modpanel` — abrir o painel de moderação",
-        inline=False,
-    )
-    embed.add_field(
-        name="Tickets e sorteios",
-        value=(
-            "`/ticketdashboard` — configurar categorias, cargos de suporte, registros e painéis\n"
-            "`/giveawaydashboard` — iniciar, consultar, encerrar ou sortear novos vencedores"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="Convites",
-        value="/invites — consultar convites\n/inviterank — ver o ranking\n/invitedashboard — configurar registros",
-        inline=False,
-    )
-    embed.add_field(
-        name="Comunidade e utilidades",
-        value=(
-            "`/welcomedashboard` — configurar boas-vindas\n"
-            "`/embededitor` — criar e publicar embeds\n"
-            "`/memberinfo`, `/roleinfo`, `/serverinfo`, `/avatar` — consultar servidor e membros"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="Gamificação",
-        value=(
-            "`/gamdashboard` — configurar XP e cargos por nível\n"
-            "`/missions`, `/ranking`, `/ship`, `/profile`"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="Economia",
-        value=(
-            "`/ecodashboard` — configure ganhos, chances e loja\n"
-            "`/work`, `/mine`, `/fish`, `/daily` — ganhe moedas\n"
-            "`/wallet`, `/ecoranking`, `/inventory`, `/shop`, `/buy`\n"
-            "`/pay` — transfer coins between members\n"
-            "`/loan`, `/repay`, `/bank` — bank loans\n"
-            "`/casino dice` — roll two dice and bet on the total"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="Moderação preventiva",
-        value=(
-            "`/preventpanel` — painel completo de prevenção\n"
-            "`/modstats`, `/modcases`, `/modlock`, `/modunlock`"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="IA (requer chave NVIDIA)",
-        value=(
-            "`/askai`, `/summarize`, `/serverplan`, `/transcribe`\n"
-            "`/aimemory`, `/airemember`, `/aiforget`, `/aifacts`, `/aistats`"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="Python Academy",
-        value="`/pythonacademy` — criar uma academia completa de Python em inglês (somente gerentes)",
-        inline=False,
-    )
-    if guild is not None:
-        embed.add_field(name="Servidor", value=guild.name, inline=True)
-        embed.add_field(name="Membros", value=str(guild.member_count or "Desconhecido"), inline=True)
-
-    if bot.user is not None:
-        embed.set_thumbnail(url=bot.user.display_avatar.url)
-        embed.set_footer(text=f"King XF • latência {round(bot.latency * 1000)} ms")
-
-    embed.set_footer(text="King XF • painel renovado")
-    embed.timestamp = discord.utils.utcnow()
-    return embed
-
-
-class DashboardView(discord.ui.View):
-    def __init__(self, guild_id: int | None) -> None:
-        super().__init__(timeout=300)
-        add_language_button(self, guild_id)
-
-    @discord.ui.button(label="Atualizar", emoji="🔄", style=discord.ButtonStyle.primary)
-    async def refresh_dashboard(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button,
-    ) -> None:
-        await interaction.response.edit_message(
-            embed=make_dashboard_embed(interaction.guild),
-            view=self,
-        )
-
-    @discord.ui.button(label="Guia de comandos", emoji="📖", style=discord.ButtonStyle.secondary)
-    async def command_guide(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button,
-    ) -> None:
-        await interaction.response.send_message(
-            "**Guia rápido**\n"
-            "• `/poll` — informe uma pergunta e separe as opções com `|`.\n"
-            "• `/request` — envie uma mensagem ao canal configurado da equipe.\n"
-            "• `/setcommand` — salve uma resposta personalizada (somente gerentes).\n"
-            "• `/custom` — exiba uma resposta salva.\n"
-            "• `/commands` — liste as respostas salvas.\n"
-            "• `/allcommands` — liste todos os comandos do bot.\n"
-            "• `/modpanel` — abra o painel de moderação (somente moderadores).\n"
-            "• `/ticketdashboard` — configure e gerencie tickets (somente gerentes).\n"
-            "• `/giveawaydashboard` — gerencie sorteios (somente gerentes).\n"
-            "• `/invites` — veja quem convidou membros.\n"
-            "• `/inviterank` — consulte o ranking de convites.\n"
-            "• `/invitedashboard` — configure o canal de registros (somente gerentes).\n"
-            "• `/welcomedashboard` — configure mensagens de boas-vindas.\n"
-            "• `/embededitor` — crie e publique embeds revisados.\n"
-            "• `/gamdashboard` — configure XP e cargos por nível; `/missions`, `/ranking`, `/ship` e `/profile` são comandos de membros.\n"
-            "• `/ecodashboard` — configure mínimos, cooldowns, chances, nome/emoji da moeda, dados e loja; `/work`, `/mine`, `/fish`, `/daily`, `/wallet`, `/ecoranking`, `/inventory`, `/shop` e `/buy` são comandos de membros.\n"
-            "• `/pay` — transfer coins to another member.\n"
-            "• `/loan`, `/repay` and `/bank` — borrow from the bank, pay back debt and see rules; debt can make net balance negative.\n"
-            "• `/casino dice` — roll two dice and bet on below 7, exactly 7, or above 7.\n"
-            "• `/preventpanel` — configure spam, raid, links, palavras e lockdown; `/modstats`, `/modcases`, `/modlock` e `/modunlock` dão o resto.\n"
-            "• `/memberinfo`, `/roleinfo`, `/serverinfo` e `/avatar` — consulte informações do servidor.\n"
-            "• `/askai` e `/summarize` usam a chave NVIDIA configurada no arquivo `.env`; `/aimemory`, `/airemember` e `/aifacts` controlam contexto e fatos.\n"
-            "• `/serverplan` monta uma prévia de cargos e canais; só cria a estrutura após a confirmação.\n"
-            "• `/transcribe` transcreve anexos de áudio com NVIDIA Riva.\n"
-
-            "• `/store` — abra a loja com carrinho privado.\n"
-            "• `/pythonacademy` — crie ou repare a categoria de aulas completas de Python (somente gerentes).",
-            ephemeral=True,
-        )
-
-
-MODERATION_PERMISSIONS = {
-    "timeout": "moderate_members",
-    "kick": "kick_members",
-    "ban": "ban_members",
-    "unban": "ban_members",
-    "warn": "manage_messages",
-}
-
-
-class MemberActionModal(discord.ui.Modal):
-    def __init__(self, action: str) -> None:
-        titles = {
-            "timeout": "Silenciar membro",
-            "kick": "Expulsar membro",
-            "ban": "Banir membro",
-            "unban": "Revogar banimento",
-            "warn": "Advertir membro",
-        }
-        super().__init__(title=titles[action], timeout=300)
-        self.action = action
-        target_label = "ID do usuário banido" if action == "unban" else "ID ou menção do membro"
-        self.target_input = discord.ui.TextInput(
-            label=target_label,
-            placeholder="Cole um ID do Discord ou mencione o usuário",
-            max_length=40,
-        )
-        self.reason_input = discord.ui.TextInput(
-            label="Motivo",
-            placeholder="Informe o motivo da ação de moderação",
-            style=discord.TextStyle.paragraph,
-            required=True,
-            max_length=300,
-        )
-        self.add_item(self.target_input)
-        if action == "timeout":
-            self.duration_input = discord.ui.TextInput(
-                label="Duração em minutos (1–40320)",
-                placeholder="Por exemplo: 60",
-                max_length=5,
-            )
-            self.add_item(self.duration_input)
-        self.add_item(self.reason_input)
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        guild = interaction.guild
-        permission = MODERATION_PERMISSIONS[self.action]
-        if guild is None or not interaction_has_permission(interaction, permission):
-            await interaction.response.send_message(
-                "You do not have permission to perform this moderation action.",
-                ephemeral=True,
-            )
-            return
-
-        target_id = parse_discord_id(self.target_input.value)
-        if target_id is None:
-            await interaction.response.send_message(
-                "Enter a numeric Discord user ID or a valid user mention.",
-                ephemeral=True,
-            )
-            return
-
-        reason = self.reason_input.value.strip()
-        actor = interaction.user
-
-        if self.action == "unban":
-            await interaction.response.defer(ephemeral=True, thinking=True)
-            try:
-                ban_entry = await guild.fetch_ban(discord.Object(id=target_id))
-                await guild.unban(ban_entry.user, reason=reason)
-            except discord.NotFound:
-                await interaction.followup.send(
-                    "That user is not currently banned from this server.",
-                    ephemeral=True,
-                )
-                return
-            except discord.Forbidden:
-                await interaction.followup.send(
-                    "I do not have permission to unban that user.", ephemeral=True
-                )
-                return
-            except discord.HTTPException:
-                await interaction.followup.send(
-                    "Discord could not complete the unban. Please try again.",
-                    ephemeral=True,
-                )
-                return
-
-            await send_moderation_log(
-                guild, "Unban", actor, f"User ID {target_id}", reason
-            )
-            await interaction.followup.send(
-                f"User `{target_id}` has been unbanned.", ephemeral=True
-            )
-            return
-
-        try:
-            target = guild.get_member(target_id) or await guild.fetch_member(target_id)
-        except discord.NotFound:
-            await interaction.response.send_message(
-                "I could not find that member in this server.", ephemeral=True
-            )
-            return
-        except discord.HTTPException:
-            await interaction.response.send_message(
-                "I could not look up that member. Please try again.", ephemeral=True
-            )
-            return
-
-        if target.id == actor.id:
-            await interaction.response.send_message(
-                "You cannot use this action on yourself.", ephemeral=True
-            )
-            return
-        if target.id == guild.owner_id:
-            await interaction.response.send_message(
-                "The server owner cannot be moderated by this panel.", ephemeral=True
-            )
-            return
-        protected_roles = [
-            role for role in target.roles
-            if role.id in PROTECTED_MODERATION_ROLE_IDS
-        ]
-        if self.action in {"timeout", "kick", "ban"} and protected_roles:
-            await interaction.response.send_message(
-                "This member has a protected role and cannot be timed out, kicked, or banned by King XF.",
-                ephemeral=True,
-            )
-            return
-        if (
-            actor.id != guild.owner_id
-            and target.top_role >= actor.top_role
-        ):
-            await interaction.response.send_message(
-                "You cannot moderate a member with an equal or higher role.",
-                ephemeral=True,
-            )
-            return
-
-        if self.action != "warn":
-            bot_member = guild.me
-            if bot_member is None or target.top_role >= bot_member.top_role:
-                await interaction.response.send_message(
-                    "Move the King XF role above the target member's highest role, then try again.",
-                    ephemeral=True,
-                )
-                return
-
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            if self.action == "timeout":
-                raw_duration = self.duration_input.value.strip()
-                if not raw_duration.isdigit() or not 1 <= int(raw_duration) <= 40320:
-                    await interaction.followup.send(
-                        "Enter a timeout between 1 and 40,320 minutes (28 days).",
-                        ephemeral=True,
-                    )
-                    return
-                duration = int(raw_duration)
-                await target.timeout(
-                    timedelta(minutes=duration),
-                    reason=reason,
-                )
-                action_label = "Timeout"
-                details = f"Duration: {duration} minutes"
-            elif self.action == "kick":
-                await target.kick(reason=reason)
-                action_label = "Kick"
-                details = ""
-            elif self.action == "ban":
-                await target.ban(reason=reason)
-                action_label = "Ban"
-                details = "Message history was not deleted."
-            else:
-                warning_data = load_json_store(WARNINGS_FILE)
-                guild_warnings = warning_data.setdefault(str(guild.id), {})
-                member_warnings = guild_warnings.setdefault(str(target.id), [])
-                member_warnings.append({
-                    "reason": reason,
-                    "moderator_id": actor.id,
-                    "created_at": int(discord.utils.utcnow().timestamp()),
-                })
-                save_json_store(WARNINGS_FILE, warning_data)
-                action_label = "Warning"
-                details = f"Warning count: {len(member_warnings)}"
-
-        except discord.Forbidden:
-            await interaction.followup.send(
-                "Discord denied this action. Check the bot's permissions and role position.",
-                ephemeral=True,
-            )
-            return
-        except discord.HTTPException:
-            await interaction.followup.send(
-                "Discord could not complete this action. Please try again.",
-                ephemeral=True,
-            )
-            return
-        except OSError:
-            await interaction.followup.send(
-                "I could not save the moderation record to disk.", ephemeral=True
-            )
-            return
-
-        await send_moderation_log(
-            guild,
-            action_label,
-            actor,
-            f"{target} (`{target.id}`)",
-            reason,
-            details,
-        )
-        confirmation = {
-            "timeout": f"{target.mention} was timed out for {duration} minutes.",
-            "kick": f"{target} was kicked from the server.",
-            "ban": f"{target} was banned from the server.",
-            "warn": f"A warning was recorded for {target}.",
-        }[self.action]
-        await interaction.followup.send(confirmation, ephemeral=True)
-
-
-class PurgeModal(discord.ui.Modal, title="Excluir mensagens do canal"):
-    amount = discord.ui.TextInput(
-        label="Informe de 1 a 10.000 mensagens ou ALL",
-        placeholder="Por exemplo: 250 ou ALL",
-        max_length=10,
-    )
-    confirm_all = discord.ui.TextInput(
-        label="Para ALL, digite DELETE ALL",
-        placeholder="Deixe vazio para informar uma quantidade",
-        required=False,
-        max_length=20,
-    )
-    reason = discord.ui.TextInput(
-        label="Motivo",
-        placeholder="Observação opcional de moderação",
-        required=False,
-        max_length=250,
-    )
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        if not interaction_has_permission(interaction, "manage_messages"):
-            await interaction.response.send_message(
-                "You need Manage Messages to use this action.", ephemeral=True
-            )
-            return
-
-        channel = interaction.channel
-        guild = interaction.guild
-        raw_amount = self.amount.value.strip().lower()
-        delete_all = raw_amount == "all"
-
-        if guild is None or not isinstance(channel, discord.TextChannel):
-            await interaction.response.send_message(
-                "Use this action in a server text channel.", ephemeral=True
-            )
-            return
-
-        if delete_all:
-            if not interaction_has_permission(interaction, "manage_guild"):
-                await interaction.response.send_message(
-                    "Only server managers can delete the entire channel history.",
-                    ephemeral=True,
-                )
-                return
-            if self.confirm_all.value.strip().upper() != "DELETE ALL":
-                await interaction.response.send_message(
-                    "To delete the entire channel history, type DELETE ALL in the confirmation field.",
-                    ephemeral=True,
-                )
-                return
-            amount = None
-        elif raw_amount.isdigit() and 1 <= int(raw_amount) <= 10000:
-            amount = int(raw_amount)
+def _allcommands_category(command: app_commands.Command | app_commands.Group) -> str:
+    binding = getattr(command, "binding", None)
+    raw = None
+    if binding is not None:
+        raw = getattr(binding, "qualified_name", None) or getattr(binding, "name", None)
+        if not raw:
+            cls = binding.__class__.__name__
+            # Avoid ugly built-in names
+            if cls not in {"NoneType", "object", "type"}:
+                raw = cls
+    if not raw:
+        module = getattr(command, "module", None) or ""
+        if module and module not in {"__main__", "bot"}:
+            raw = module
         else:
-            await interaction.response.send_message(
-                "Enter a number from 1 to 10,000, or enter ALL.", ephemeral=True
-            )
-            return
+            raw = "Geral"
 
-        reason = self.reason.value.strip() or "No reason provided"
-        audit_reason = f"{interaction.user} ({interaction.user.id}): {reason}"
-        await interaction.response.defer(ephemeral=True, thinking=True)
+    raw = str(raw).strip()
 
-        deleted_count = 0
-        cutoff = interaction.created_at
-        try:
-            if delete_all:
-                while True:
-                    batch = await channel.purge(
-                        limit=1000,
-                        before=cutoff,
-                        reason=audit_reason,
-                    )
-                    deleted_count += len(batch)
-                    if not batch:
-                        break
-                    await interaction.edit_original_response(
-                        content=f"Deleting channel history… {deleted_count} messages deleted so far."
-                    )
-            else:
-                deleted = await channel.purge(
-                    limit=amount,
-                    before=cutoff,
-                    reason=audit_reason,
-                )
-                deleted_count = len(deleted)
-        except discord.Forbidden:
-            await interaction.edit_original_response(
-                content=(
-                    f"Stopped after deleting {deleted_count} messages. I need Manage Messages "
-                    "and Read Message History in this channel."
-                )
-            )
-            return
-        except discord.HTTPException:
-            await interaction.edit_original_response(
-                content=(
-                    f"Stopped after deleting {deleted_count} messages. Discord could not "
-                    "delete the next batch; check the bot's permissions and try again."
-                )
-            )
-            return
+    friendly = {
+        "KingXF": "🏠 Principal",
+        "Bot": "🏠 Principal",
+        "Geral": "🏠 Principal",
+        "bot": "🏠 Principal",
+        "__main__": "🏠 Principal",
+        "NoneType": "🏠 Principal",
+        "casino": "💰 Economia & Casino",
+        "economy": "💰 Economia",
+        "economy_system": "💰 Economia",
+        "EconomySystem": "💰 Economia",
+        "ticket": "🎫 Tickets",
+        "TicketSystem": "🎫 Tickets",
+        "ticket_system": "🎫 Tickets",
+        "invite": "📨 Convites",
+        "InviteTracker": "📨 Convites",
+        "invite_system": "📨 Convites",
+        "welcome": "👋 Boas-vindas",
+        "WelcomeSystem": "👋 Boas-vindas",
+        "welcome_system": "👋 Boas-vindas",
+        "embed": "🧩 Embeds",
+        "EmbedEditor": "🧩 Embeds",
+        "embed_editor": "🧩 Embeds",
+        "ai": "🤖 IA & Memória",
+        "ai_system": "🤖 IA & Memória",
+        "llm": "🤖 IA & Memória",
+        "eventos": "📅 Eventos",
+        "events": "📅 Eventos",
+        "moderation": "🛡️ Moderação",
+        "admin": "🛡️ Administração",
+        "config": "⚙️ Configuração",
+        "music": "🎵 Música",
+        "level": "📈 Níveis",
+        "leveling": "📈 Níveis",
+        "xp": "📈 Níveis",
+    }
+    if raw in friendly:
+        return friendly[raw]
+    lowered = raw.lower()
+    for key, label in friendly.items():
+        if key.lower() == lowered:
+            return label
+    # Fallback: prettify class/group/module name
+    pretty = re.sub(r"(?<!^)(?=[A-Z])", " ", raw).replace("_", " ").strip().title()
+    return f"📁 {pretty}"
 
-        await send_moderation_log(
-            guild,
-            "Purge All" if delete_all else "Purge",
-            interaction.user,
-            f"{deleted_count} messages in {channel.mention}",
-            reason,
-            "Entire channel history was requested." if delete_all else "",
-        )
-        if delete_all:
-            result = (
-                f"Finished deleting channel history. Deleted {deleted_count} messages "
-                "that existed before the command was run."
-            )
+def _walk_app_commands(
+    commands_list: list[app_commands.Command | app_commands.Group],
+    parent: str = "",
+) -> list[tuple[str, str, str]]:
+    """Return list of (category, qualified_name, description)."""
+    found: list[tuple[str, str, str]] = []
+    for cmd in sorted(commands_list, key=lambda item: item.name):
+        qualified = f"{parent} {cmd.name}".strip()
+        if isinstance(cmd, app_commands.Group):
+            found.extend(_walk_app_commands(list(cmd.commands), qualified))
         else:
-            result = f"Deleted {deleted_count} messages in {channel.mention}."
-        await interaction.edit_original_response(content=result)
+            category = _allcommands_category(cmd)
+            desc = (cmd.description or "").strip()
+            found.append((category, qualified, desc))
+    return found
 
 
-class SlowmodeModal(discord.ui.Modal, title="Configurar modo lento do canal"):
-    seconds = discord.ui.TextInput(
-        label="Intervalo em segundos (0–21600; 0 desativa)",
-        placeholder="Por exemplo: 10",
-        max_length=5,
-    )
-    reason = discord.ui.TextInput(
-        label="Motivo",
-        placeholder="Observação opcional de moderação",
-        required=False,
-        max_length=250,
-    )
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        if not interaction_has_permission(interaction, "manage_channels"):
-            await interaction.response.send_message(
-                "You need Manage Channels to change slowmode.", ephemeral=True
-            )
-            return
-        channel = interaction.channel
-        guild = interaction.guild
-        raw_seconds = self.seconds.value.strip()
-        if (
-            guild is None
-            or not isinstance(channel, discord.TextChannel)
-            or not raw_seconds.isdigit()
-            or not 0 <= int(raw_seconds) <= 21600
-        ):
-            await interaction.response.send_message(
-                "Use a text channel and enter a delay from 0 to 21,600 seconds.",
-                ephemeral=True,
-            )
-            return
-
-        delay = int(raw_seconds)
-        reason = self.reason.value.strip() or "No reason provided"
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            await channel.edit(
-                slowmode_delay=delay,
-                reason=f"{interaction.user} ({interaction.user.id}): {reason}",
-            )
-        except discord.Forbidden:
-            await interaction.followup.send(
-                "I need Manage Channels in this channel.", ephemeral=True
-            )
-            return
-        except discord.HTTPException:
-            await interaction.followup.send(
-                "Discord could not update slowmode. Please try again.", ephemeral=True
-            )
-            return
-
-        await send_moderation_log(
-            guild,
-            "Slowmode",
-            interaction.user,
-            channel.mention,
-            reason,
-            f"Delay: {delay} seconds",
-        )
-        result = "off" if delay == 0 else f"{delay} seconds"
-        await interaction.followup.send(
-            f"Slowmode in {channel.mention} is now {result}.", ephemeral=True
-        )
-
-
-class WarningsModal(discord.ui.Modal, title="Consultar advertências do membro"):
-    user_id = discord.ui.TextInput(
-        label="ID ou menção do membro",
-        placeholder="Cole um ID do Discord ou mencione o usuário",
-        max_length=40,
-    )
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        if not (
-            interaction_has_permission(interaction, "manage_messages")
-            or interaction_has_permission(interaction, "moderate_members")
-        ):
-            await interaction.response.send_message(
-                "You need Manage Messages or Moderate Members to view warnings.",
-                ephemeral=True,
-            )
-            return
-        guild = interaction.guild
-        target_id = parse_discord_id(self.user_id.value)
-        if guild is None or target_id is None:
-            await interaction.response.send_message(
-                "Enter a numeric Discord user ID or valid mention.", ephemeral=True
-            )
-            return
-
-        warning_data = load_json_store(WARNINGS_FILE)
-        records = warning_data.get(str(guild.id), {}).get(str(target_id), [])
-        if not records:
-            await interaction.response.send_message(
-                f"No warnings are saved for user `{target_id}`.", ephemeral=True
-            )
-            return
-
-        lines = []
-        for index, record in enumerate(records[-10:], start=max(1, len(records) - 9)):
-            timestamp = int(record.get("created_at", 0))
-            moderator_id = record.get("moderator_id", "unknown")
-            reason = str(record.get("reason", "No reason provided"))[:250]
-            lines.append(
-                f"**{index}.** <t:{timestamp}:R> — {reason} (by `{moderator_id}`)"
-            )
-        embed = discord.Embed(
-            title=f"Warnings for user {target_id}",
-            description="\n".join(lines),
-            color=discord.Color.orange(),
-        )
-        embed.set_footer(text=f"Showing the latest {min(len(records), 10)} of {len(records)} warnings")
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-
-
-class ClearWarningsModal(discord.ui.Modal, title="Limpar advertências do membro"):
-    user_id = discord.ui.TextInput(
-        label="ID do membro",
-        placeholder="Cole o ID numérico do usuário no Discord",
-        max_length=24,
-    )
-    confirmation = discord.ui.TextInput(
-        label="Digite CLEAR para confirmar",
-        placeholder="CLEAR",
-        max_length=5,
-    )
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        if not interaction_has_permission(interaction, "manage_messages"):
-            await interaction.response.send_message(
-                "You need Manage Messages to clear warning records.", ephemeral=True
-            )
-            return
-        guild = interaction.guild
-        target_id = parse_discord_id(self.user_id.value)
-        if (
-            guild is None
-            or target_id is None
-            or self.confirmation.value.strip().upper() != "CLEAR"
-        ):
-            await interaction.response.send_message(
-                "Enter a valid user ID and type CLEAR exactly to confirm.",
-                ephemeral=True,
-            )
-            return
-
-        warning_data = load_json_store(WARNINGS_FILE)
-        guild_warnings = warning_data.get(str(guild.id), {})
-        removed = guild_warnings.pop(str(target_id), [])
-        if guild_warnings:
-            warning_data[str(guild.id)] = guild_warnings
+def _chunk_field_value(lines: list[str], limit: int = 1024) -> list[str]:
+    chunks: list[str] = []
+    current = ""
+    for line in lines:
+        candidate = line if not current else f"{current}\n{line}"
+        if len(candidate) <= limit:
+            current = candidate
+            continue
+        if current:
+            chunks.append(current)
+        # Single line too long: hard cut
+        if len(line) > limit:
+            for i in range(0, len(line), limit):
+                part = line[i : i + limit]
+                if i + limit < len(line):
+                    chunks.append(part)
+                else:
+                    current = part
+            if not current:
+                current = ""
         else:
-            warning_data.pop(str(guild.id), None)
-        try:
-            save_json_store(WARNINGS_FILE, warning_data)
-        except OSError:
-            await interaction.response.send_message(
-                "I could not update the warning records on disk.", ephemeral=True
-            )
-            return
-
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        await send_moderation_log(
-            guild,
-            "Clear Warnings",
-            interaction.user,
-            f"User ID {target_id}",
-            "Warning records cleared by moderator.",
-            f"Records removed: {len(removed)}",
-        )
-        await interaction.followup.send(
-            f"Cleared {len(removed)} warning records for user `{target_id}`.",
-            ephemeral=True,
-        )
+            current = line
+    if current:
+        chunks.append(current)
+    return chunks or ["(nenhum)"]
 
 
-async def toggle_channel_lock(
-    interaction: discord.Interaction,
-    lock: bool,
-) -> None:
-    if not interaction_has_permission(interaction, "manage_channels"):
-        await interaction.response.send_message(
-            "You need Manage Channels to lock or unlock a channel.", ephemeral=True
-        )
+async def _dd_allcommands(interaction: discord.Interaction) -> None:
+    text = build_command_index_text()
+    await interaction.response.send_message(text, ephemeral=True)
+
+
+async def _dd_modpanel(interaction: discord.Interaction) -> None:
+    if not can_manage_moderation(interaction):
+        await interaction.response.send_message("You do not have permission to use this command.", ephemeral=True)
         return
-
-    channel = interaction.channel
-    guild = interaction.guild
-    if guild is None or not isinstance(channel, discord.TextChannel):
-        await interaction.response.send_message(
-            "Use this action in a server text channel.", ephemeral=True
-        )
-        return
-
-    locks = load_json_store(CHANNEL_LOCKS_FILE)
-    key = f"{guild.id}:{channel.id}"
-    reason = f"{interaction.user} ({interaction.user.id}) used the moderation panel"
-
-    if lock:
-        record = locks.get(key)
-        if record is None:
-            record = {
-                "previous_send_messages": channel.overwrites_for(
-                    guild.default_role
-                ).send_messages,
-                "previous_role_send_messages": {},
-                "previous_permissions_synced": channel.permissions_synced,
-            }
-        role_states = record.setdefault("previous_role_send_messages", {})
-        exempt_roles = []
-        missing_roles = []
-        for role_id in LOCK_EXEMPT_ROLE_IDS:
-            role = guild.get_role(role_id)
-            if role is None:
-                missing_roles.append(role_id)
-                continue
-            role_key = str(role_id)
-            if role_key not in role_states:
-                role_states[role_key] = channel.overwrites_for(role).send_messages
-            exempt_roles.append(role)
-
-        locks[key] = record
-        try:
-            save_json_store(CHANNEL_LOCKS_FILE, locks)
-        except OSError:
-            await interaction.response.send_message(
-                "I could not save the channel's original permission state.",
-                ephemeral=True,
-            )
-            return
-        await interaction.response.defer(ephemeral=True, thinking=True)
-
-        failed_roles = []
-        try:
-            everyone_overwrite = channel.overwrites_for(guild.default_role)
-            everyone_overwrite.send_messages = False
-            await channel.set_permissions(
-                guild.default_role,
-                overwrite=everyone_overwrite,
-                reason=reason,
-            )
-        except (discord.Forbidden, discord.HTTPException):
-            await interaction.followup.send(
-                "I could not update the @everyone permission. Check that King XF has Manage Channels.",
-                ephemeral=True,
-            )
-            return
-
-        for role in exempt_roles:
-            try:
-                role_overwrite = channel.overwrites_for(role)
-                role_overwrite.send_messages = True
-                await channel.set_permissions(
-                    role,
-                    overwrite=role_overwrite,
-                    reason=reason,
-                )
-            except (discord.Forbidden, discord.HTTPException):
-                failed_roles.append(role.name)
-
-        if failed_roles:
-            await interaction.followup.send(
-                "The channel is locked for @everyone, but I could not allow these exempt roles: "
-                + ", ".join(failed_roles)
-                + ". Check Manage Channels and try Lock Channel again.",
-                ephemeral=True,
-            )
-            return
-
-        action = "Channel Lock"
-        message = (
-            f"🔒 {channel.mention} is locked for @everyone. "
-            f"{len(exempt_roles)} configured exempt roles can still send messages."
-        )
-        if missing_roles:
-            message += f" {len(missing_roles)} configured role IDs were not found in this server."
-    else:
-        record = locks.get(key)
-        if record is None:
-            await interaction.response.send_message(
-                "King XF has no saved lock for this channel, so I left its permissions unchanged.",
-                ephemeral=True,
-            )
-            return
-        await interaction.response.defer(ephemeral=True, thinking=True)
-
-        failed_roles = []
-        everyone_overwrite = channel.overwrites_for(guild.default_role)
-        everyone_overwrite.send_messages = record.get("previous_send_messages")
-        try:
-            await channel.set_permissions(
-                guild.default_role,
-                overwrite=everyone_overwrite,
-                reason=reason,
-            )
-        except discord.Forbidden:
-            await interaction.followup.send(
-                "I need Manage Channels to change this channel's permissions.",
-                ephemeral=True,
-            )
-            return
-        except discord.HTTPException:
-            await interaction.followup.send(
-                "Discord could not unlock this channel. Please try again.",
-                ephemeral=True,
-            )
-            return
-
-        for role_key, previous_value in record.get(
-            "previous_role_send_messages", {}
-        ).items():
-            try:
-                role = guild.get_role(int(role_key))
-            except (TypeError, ValueError):
-                role = None
-            if role is None:
-                continue
-            try:
-                role_overwrite = channel.overwrites_for(role)
-                role_overwrite.send_messages = previous_value
-                await channel.set_permissions(
-                    role,
-                    overwrite=role_overwrite,
-                    reason=reason,
-                )
-            except (discord.Forbidden, discord.HTTPException):
-                failed_roles.append(role.name)
-
-        if failed_roles:
-            await interaction.followup.send(
-                "The @everyone permission was restored, but I could not restore these role permissions: "
-                + ", ".join(failed_roles)
-                + ". The lock record was kept; fix the permissions and use Unlock Channel again.",
-                ephemeral=True,
-            )
-            return
-
-        if record.get("previous_permissions_synced") and channel.category is not None:
-            try:
-                await channel.edit(sync_permissions=True, reason=reason)
-            except (discord.Forbidden, discord.HTTPException):
-                await interaction.followup.send(
-                    "I restored the send permissions, but could not re-sync this channel with its category. The lock record was kept; use Unlock Channel again after checking Manage Channels.",
-                    ephemeral=True,
-                )
-                return
-
-        locks.pop(key, None)
-        try:
-            save_json_store(CHANNEL_LOCKS_FILE, locks)
-        except OSError:
-            await interaction.followup.send(
-                "The channel was unlocked, but I could not update the saved lock record.",
-                ephemeral=True,
-            )
-            return
-        action = "Channel Unlock"
-        message = f"🔓 {channel.mention} has been unlocked and the saved permissions were restored."
-
-    await send_moderation_log(guild, action, interaction.user, channel.mention, reason)
-    await interaction.followup.send(message, ephemeral=True)
+    embed = build_moderation_panel_embed(interaction.guild)
+    await interaction.response.send_message(embed=embed, view=ModerationPanelView(), ephemeral=True)
 
 
-async def open_member_action(
-    interaction: discord.Interaction,
-    action: str,
-) -> None:
-    permission = MODERATION_PERMISSIONS[action]
-    if not interaction_has_permission(interaction, permission):
-        pretty_permission = permission.replace("_", " ").title()
-        await interaction.response.send_message(
-            f"You need {pretty_permission} to use this action.", ephemeral=True
-        )
-        return
-    await interaction.response.send_modal(MemberActionModal(action))
-
-
-class ModerationPanelView(discord.ui.View):
-    def __init__(self, guild_id: int) -> None:
-        super().__init__(timeout=600)
-        add_language_button(self, guild_id)
-
-    @discord.ui.button(label="Silenciar", emoji="⏳", style=discord.ButtonStyle.secondary, row=0)
-    async def timeout_member(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await open_member_action(interaction, "timeout")
-
-    @discord.ui.button(label="Expulsar", emoji="👢", style=discord.ButtonStyle.danger, row=0)
-    async def kick_member(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await open_member_action(interaction, "kick")
-
-    @discord.ui.button(label="Banir", emoji="🔨", style=discord.ButtonStyle.danger, row=0)
-    async def ban_member(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await open_member_action(interaction, "ban")
-
-    @discord.ui.button(label="Revogar ban", emoji="↩️", style=discord.ButtonStyle.secondary, row=0)
-    async def unban_member(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await open_member_action(interaction, "unban")
-
-    @discord.ui.button(label="Advertir", emoji="⚠️", style=discord.ButtonStyle.secondary, row=0)
-    async def warn_member(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await open_member_action(interaction, "warn")
-
-    @discord.ui.button(label="Apagar mensagens", emoji="🧹", style=discord.ButtonStyle.secondary, row=1)
-    async def purge_messages(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if not interaction_has_permission(interaction, "manage_messages"):
-            await interaction.response.send_message(
-                "You need Manage Messages to purge messages.", ephemeral=True
-            )
-            return
-        await interaction.response.send_modal(PurgeModal())
-
-    @discord.ui.button(label="Modo lento", emoji="🐢", style=discord.ButtonStyle.secondary, row=1)
-    async def set_slowmode(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if not interaction_has_permission(interaction, "manage_channels"):
-            await interaction.response.send_message(
-                "You need Manage Channels to change slowmode.", ephemeral=True
-            )
-            return
-        await interaction.response.send_modal(SlowmodeModal())
-
-    @discord.ui.button(label="Trancar canal", emoji="🔒", style=discord.ButtonStyle.danger, row=1)
-    async def lock_channel(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await toggle_channel_lock(interaction, True)
-
-    @discord.ui.button(label="Destrancar canal", emoji="🔓", style=discord.ButtonStyle.success, row=1)
-    async def unlock_channel(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await toggle_channel_lock(interaction, False)
-
-    @discord.ui.button(label="Ver advertências", emoji="📋", style=discord.ButtonStyle.secondary, row=1)
-    async def view_warnings(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if not (
-            interaction_has_permission(interaction, "manage_messages")
-            or interaction_has_permission(interaction, "moderate_members")
-        ):
-            await interaction.response.send_message(
-                "You need Manage Messages or Moderate Members to view warnings.",
-                ephemeral=True,
-            )
-            return
-        await interaction.response.send_modal(WarningsModal())
-
-    @discord.ui.button(label="Limpar advertências", emoji="🗑️", style=discord.ButtonStyle.danger, row=2)
-    async def clear_warnings(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if not interaction_has_permission(interaction, "manage_messages"):
-            await interaction.response.send_message(
-                "You need Manage Messages to clear warning records.", ephemeral=True
-            )
-            return
-        await interaction.response.send_modal(ClearWarningsModal())
-
-
-@bot.tree.command(name="modpanel", description="Open the King XF moderation panel.")
-async def moderation_panel(interaction: discord.Interaction) -> None:
-    if interaction.guild is None or not can_open_moderation_panel(interaction):
-        await interaction.response.send_message(
-            "This panel is available to server moderators only.", ephemeral=True
-        )
-        return
-
-    embed = discord.Embed(
-        title="Painel de Moderação do King XF",
-        description=(
-            "Escolha uma ação abaixo. Cada ação verifica suas permissões no Discord e a hierarquia de cargos.\n\n"
-            "**Ações de membros:** silenciar, expulsar, banir, revogar banimento, advertir, consultar ou limpar advertências.\n"
-            "**Ações de canal:** apagar mensagens recentes, configurar modo lento e trancar ou destrancar este canal."
-        ),
-        color=discord.Color.red(),
-        timestamp=discord.utils.utcnow(),
-    )
-    embed.add_field(
-        name="Importante",
-        value=(
-            "A exclusão pode apagar até 10.000 mensagens ou todo o histórico após a confirmação de um gerente. "
-            "Trancar altera a permissão de envio de mensagens do `@everyone` e pode ser revertido com Destrancar. "
-            "O silenciamento pode durar até 28 dias."
-        ),
-        inline=False,
-    )
-    embed.set_footer(text="Cada ação exige a permissão correspondente no Discord.")
-    await interaction.response.send_message(
-        embed=embed,
-        view=ModerationPanelView(interaction.guild_id),
-        ephemeral=True,
-    )
-
-
-@bot.tree.command(name="dashboard", description="Open the King XF server panel.")
-async def dashboard(interaction: discord.Interaction) -> None:
+async def _dd_dashboard(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(
         embed=make_dashboard_embed(interaction.guild),
         view=DashboardView(interaction.guild_id),
     )
+
+
+
+
+async def _dd_lock(interaction: discord.Interaction) -> None:
+    if not interaction_has_permission(interaction, "manage_channels"):
+        return await send_interaction_error(interaction, "You need the `Manage Channels` permission to use this command.")
+    if not isinstance(interaction.channel, discord.TextChannel):
+        return await send_interaction_error(interaction, "This command can only be used in a server text channel.")
+    if not interaction.guild:
+        return await send_interaction_error(interaction, "This command can only be used in a server.")
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    overwrite = interaction.channel.overwrites_for(interaction.guild.default_role)
+    overwrite.send_messages = False
+    try:
+        await interaction.channel.set_permissions(interaction.guild.default_role, overwrite=overwrite)
+    except discord.Forbidden:
+        return await interaction.followup.send("I do not have permission to lock this channel.", ephemeral=True)
+    except discord.HTTPException:
+        return await interaction.followup.send("I could not lock this channel right now.", ephemeral=True)
+    await interaction.followup.send(f"Locked {interaction.channel.mention}.", ephemeral=True)
+
+async def _dd_unlock(interaction: discord.Interaction) -> None:
+    if not interaction_has_permission(interaction, "manage_channels"):
+        return await send_interaction_error(interaction, "You need the `Manage Channels` permission to use this command.")
+    if not isinstance(interaction.channel, discord.TextChannel):
+        return await send_interaction_error(interaction, "This command can only be used in a server text channel.")
+    if not interaction.guild:
+        return await send_interaction_error(interaction, "This command can only be used in a server.")
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    overwrite = interaction.channel.overwrites_for(interaction.guild.default_role)
+    overwrite.send_messages = None
+    try:
+        await interaction.channel.set_permissions(interaction.guild.default_role, overwrite=overwrite)
+    except discord.Forbidden:
+        return await interaction.followup.send("I do not have permission to unlock this channel.", ephemeral=True)
+    except discord.HTTPException:
+        return await interaction.followup.send("I could not unlock this channel right now.", ephemeral=True)
+    await interaction.followup.send(f"Unlocked {interaction.channel.mention}.", ephemeral=True)
+
+async def _dd_serverinfo(interaction: discord.Interaction) -> None:
+    guild = interaction.guild
+    if not guild:
+        return await send_interaction_error(interaction, "This command can only be used in a server.")
+    embed = discord.Embed(title=f"{guild.name}", color=discord.Color.blurple())
+    if guild.icon:
+        embed.set_thumbnail(url=guild.icon.url)
+    embed.add_field(name="ID", value=str(guild.id))
+    embed.add_field(name="Owner", value=str(guild.owner) if guild.owner else str(guild.owner_id))
+    embed.add_field(name="Members", value=str(guild.member_count or len(guild.members)))
+    embed.add_field(name="Channels", value=str(len(guild.channels)))
+    embed.add_field(name="Roles", value=str(len(guild.roles)))
+    embed.add_field(name="Created", value=discord.utils.format_dt(guild.created_at, style="R") if guild.created_at else "n/a")
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+async def _dd_userinfo(interaction: discord.Interaction, member: discord.Member | None) -> None:
+    target = member or (interaction.user if isinstance(interaction.user, discord.Member) else None)
+    if not target:
+        return await send_interaction_error(interaction, "This command can only be used in a server.")
+    embed = discord.Embed(title=str(target), color=target.color if target.color.value else discord.Color.blurple())
+    embed.set_thumbnail(url=target.display_avatar.url)
+    embed.add_field(name="ID", value=str(target.id))
+    embed.add_field(name="Joined", value=discord.utils.format_dt(target.joined_at, style="R") if target.joined_at else "n/a")
+    embed.add_field(name="Created", value=discord.utils.format_dt(target.created_at, style="R"))
+    roles = [r.mention for r in target.roles if r.name != "@everyone"]
+    embed.add_field(name=f"Roles ({len(roles)})", value=", ".join(roles[:20]) if roles else "None", inline=False)
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+async def _dd_avatar(interaction: discord.Interaction, member: discord.Member | None) -> None:
+    target = member or interaction.user
+    embed = discord.Embed(title=f"Avatar de {target}", color=discord.Color.blurple())
+    embed.set_image(url=target.display_avatar.url)
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+async def _dd_emojis(interaction: discord.Interaction) -> None:
+    guild = interaction.guild
+    if not guild:
+        return await send_interaction_error(interaction, "This command can only be used in a server.")
+    emojis = guild.emojis
+    if not emojis:
+        return await interaction.response.send_message("Este servidor não tem emojis customizados.", ephemeral=True)
+    chunks = []
+    line = ""
+    for e in emojis:
+        s = str(e) + " "
+        if len(line) + len(s) > 900:
+            chunks.append(line); line = s
+        else:
+            line += s
+    if line: chunks.append(line)
+    embed = discord.Embed(title=f"Emojis ({len(emojis)})", description=chunks[0], color=discord.Color.blurple())
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+async def _dd_roles(interaction: discord.Interaction) -> None:
+    guild = interaction.guild
+    if not guild:
+        return await send_interaction_error(interaction, "This command can only be used in a server.")
+    roles = [r.mention for r in guild.roles if r.name != "@everyone"]
+    roles.reverse()
+    text = ", ".join(roles[:40]) if roles else "Nenhum cargo."
+    embed = discord.Embed(title=f"Cargos ({len(roles)})", description=text[:4000], color=discord.Color.blurple())
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+async def _dd_members(interaction: discord.Interaction) -> None:
+    guild = interaction.guild
+    if not guild:
+        return await send_interaction_error(interaction, "This command can only be used in a server.")
+    total = guild.member_count or len(guild.members)
+    humans = sum(1 for m in guild.members if not m.bot)
+    bots = sum(1 for m in guild.members if m.bot)
+    embed = discord.Embed(title="Membros", color=discord.Color.blurple())
+    embed.add_field(name="Total", value=str(total))
+    embed.add_field(name="Humanos", value=str(humans))
+    embed.add_field(name="Bots", value=str(bots))
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+async def _dd_voice(interaction: discord.Interaction) -> None:
+    guild = interaction.guild
+    if not guild:
+        return await send_interaction_error(interaction, "This command can only be used in a server.")
+    active = []
+    for vc in guild.voice_channels:
+        if vc.members:
+            names = ", ".join(m.display_name for m in vc.members[:10])
+            active.append(f"🔊 **{vc.name}** ({len(vc.members)}): {names}")
+    if not active:
+        return await interaction.response.send_message("Ninguém em canais de voz no momento.", ephemeral=True)
+    embed = discord.Embed(title="Canais de voz ativos", description="\n".join(active)[:4000], color=discord.Color.blurple())
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+async def _dd_channels(interaction: discord.Interaction) -> None:
+    guild = interaction.guild
+    if not guild:
+        return await send_interaction_error(interaction, "This command can only be used in a server.")
+    text = [c.mention for c in guild.text_channels[:30]]
+    voice = [c.name for c in guild.voice_channels[:20]]
+    embed = discord.Embed(title="Canais", color=discord.Color.blurple())
+    embed.add_field(name=f"Texto ({len(guild.text_channels)})", value=" ".join(text)[:1024] or "—", inline=False)
+    embed.add_field(name=f"Voz ({len(guild.voice_channels)})", value=", ".join(voice)[:1024] or "—", inline=False)
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+
+class DropCentralView(discord.ui.View):
+    def __init__(self, guild: discord.Guild | None, user_id: int):
+        super().__init__(timeout=300)
+        self.guild = guild
+        self.user_id = user_id
+        self.add_item(DropCategorySelect(guild, user_id))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("Abra seu proprio /dropdashbord.", ephemeral=True)
+            return False
+        return True
+
+
+def _central_embed(guild: discord.Guild | None) -> discord.Embed:
+    gname = guild.name if guild else "King XF"
+    e = discord.Embed(
+        title="King XF — Central de Comandos",
+        description=(
+            "Tudo do bot em um unico lugar. Selecione uma categoria abaixo para abrir o painel/funcoes.\n\n"
+            "**Categorias:** Economia • Cassino • Sorteios • Tickets • Dropdown Menus • Embed Editor • "
+            "Boas-vindas • Gamificacao • Convites • Moderacao/Logs • Ferramentas • IA/Memoria • Admin"
+        ),
+        color=discord.Color.gold(),
+    )
+    if guild and guild.icon:
+        e.set_thumbnail(url=guild.icon.url)
+    e.set_footer(text=f"{gname} • /dropdashbord")
+    return e
+
+
+class DropCategorySelect(discord.ui.Select):
+    def __init__(self, guild: discord.Guild | None, user_id: int):
+        self.guild = guild
+        self.user_id = user_id
+        options = [
+            discord.SelectOption(label="Economia", value="economia", emoji="💰", description="Saldo, daily, work, pay, shop, ranking"),
+            discord.SelectOption(label="Cassino/Jogos", value="casino", emoji="🎰", description="Coinflip, roleta, crash, blackjack, etc."),
+            discord.SelectOption(label="Sorteios", value="sorteio", emoji="🎉", description="Criar, listar, encerrar, reroll"),
+            discord.SelectOption(label="Tickets", value="tickets", emoji="🎫", description="Painel e gestao de tickets"),
+            discord.SelectOption(label="Dropdown Menus", value="dropdown", emoji="📂", description="Criar/publicar menus suspensos"),
+            discord.SelectOption(label="Embed Editor", value="embed", emoji="📝", description="Criar/editar/publicar embeds"),
+            discord.SelectOption(label="Boas-vindas", value="welcome", emoji="👋", description="Configurar boas-vindas/saida"),
+            discord.SelectOption(label="Gamificacao", value="games", emoji="🏆", description="Perfil, ranking, missoes, conectar contas"),
+            discord.SelectOption(label="Convites", value="invites", emoji="📨", description="Invites, ranking, sync"),
+            discord.SelectOption(label="Moderacao/Logs", value="moderacao", emoji="🛡️", description="Mod panel, lock, warn, ban, logs"),
+            discord.SelectOption(label="Ferramentas/Util", value="util", emoji="🧰", description="Poll, serverinfo, userinfo, avatar, roles"),
+            discord.SelectOption(label="IA & Memoria", value="ia", emoji="🧠", description="Memoria do usuario e status IA"),
+            discord.SelectOption(label="Admin", value="admin", emoji="⚙️", description="Sync, comandos custom, modlog, python academy"),
+        ]
+        super().__init__(placeholder="Escolha uma categoria...", min_values=1, max_values=1, options=options)
+
+    async def callback(self, interaction: discord.Interaction):
+        cat = self.values[0]
+        guild = interaction.guild
+        user = interaction.user
+
+        if cat == "economia":
+            cog = interaction.client.get_cog("EconomySystem")
+            if not cog:
+                await interaction.response.send_message("Modulo de economia nao carregado.", ephemeral=True); return
+            # show compact economy hub
+            account = cog.get_account(guild.id, user.id) if guild else None
+            bal = account.get("balance", 0) if account else 0
+            bank = account.get("bank", 0) if account else 0
+            e = discord.Embed(title="💰 Economia", color=discord.Color.gold(),
+                description=f"Saldo: **{bal}** coins | Banco: **{bank}** coins\n\nUse os botoes para acoes rapidas. Para comprar, use o menu do shop.")
+            view = EconomyHubView(cog, guild, user.id)
+            await interaction.response.edit_message(embed=e, view=view); return
+
+        if cat == "casino":
+            cog = interaction.client.get_cog("EconomySystem")
+            if not cog:
+                await interaction.response.send_message("Modulo de economia nao carregado.", ephemeral=True); return
+            e = discord.Embed(title="🎰 Cassino", color=discord.Color.from_rgb(245,158,11),
+                description="Escolha um jogo abaixo (aposta via modal).")
+            await interaction.response.edit_message(embed=e, view=CasinoHubView(cog, guild, user.id)); return
+
+        if cat == "sorteio":
+            cog = interaction.client.get_cog("GiveawaySystem")
+            if not cog:
+                await interaction.response.send_message("Modulo de sorteio nao carregado.", ephemeral=True); return
+            # open the giveaway dashboard (same as /giveaway painel)
+            if not user.guild_permissions.manage_guild:
+                # show public list
+                await interaction.response.send_message("Use este menu como admin para gerenciar. (Sem permissao para painel admin)", ephemeral=True); return
+            embed = cog._build_dashboard_embed(guild)  # type: ignore
+            view = cog._build_dashboard_view(guild.id)  # type: ignore
+            await interaction.response.edit_message(embed=embed, view=view); return
+
+        if cat == "tickets":
+            cog = interaction.client.get_cog("TicketSystem")
+            if not cog:
+                await interaction.response.send_message("Modulo de tickets nao carregado.", ephemeral=True); return
+            embed = cog.build_dashboard_embed(guild)  # type: ignore
+            view = cog.dashboard_view(guild.id) if hasattr(cog, 'dashboard_view') else None
+            if view is None:
+                # fallback: try common name
+                view = getattr(cog, 'DashboardView', None)
+                view = view(guild.id) if view else discord.ui.View()
+            await interaction.response.edit_message(embed=embed, view=view); return
+
+        if cat == "dropdown":
+            cog = interaction.client.get_cog("DropdownMenusCog")
+            if not cog:
+                await interaction.response.send_message("Modulo dropdown nao carregado.", ephemeral=True); return
+            if not user.guild_permissions.manage_guild:
+                await interaction.response.send_message("Apenas admins.", ephemeral=True); return
+            from dropdown_menus import list_menus, DropdownDashboardView, _menu_summary_embed
+            menus = list_menus(guild.id)
+            selected = str(menus[0]["menu_id"]) if menus else None
+            menu = next((m for m in menus if str(m["menu_id"]) == selected), None) if selected else None
+            embed = _menu_summary_embed(guild, menu)
+            if not menus:
+                embed.description = (embed.description or "") + "\n\nUse **Criar novo menu** no seletor abaixo para começar."
+            view = DropdownDashboardView(cog, guild, selected)
+            await interaction.response.edit_message(embed=embed, view=view); return
+
+        if cat == "embed":
+            cog = interaction.client.get_cog("EmbedEditor")
+            if not cog:
+                await interaction.response.send_message("Modulo de embed nao carregado.", ephemeral=True); return
+            # call its open/dashboard entry
+            if hasattr(cog, 'open_editor'):
+                await cog.open_editor(interaction)  # type: ignore
+            else:
+                await interaction.response.send_message("Abra o editor pelo painel (handler interno nao exposto). Use /dropdashbord novamente.", ephemeral=True)
+            return
+
+        if cat == "welcome":
+            cog = interaction.client.get_cog("WelcomeSystem")
+            if not cog:
+                await interaction.response.send_message("Modulo welcome nao carregado.", ephemeral=True); return
+            if hasattr(cog, 'build_dashboard_embed'):
+                e = cog.build_dashboard_embed(guild)  # type: ignore
+                v = getattr(cog, 'DashboardView', None)
+                view = v(guild.id) if v else discord.ui.View()
+                await interaction.response.edit_message(embed=e, view=view); return
+            await interaction.response.send_message("Modulo welcome carregado, mas sem painel exposto.", ephemeral=True); return
+
+        if cat == "games":
+            cog = interaction.client.get_cog("GamificationSystem")
+            if not cog:
+                await interaction.response.send_message("Modulo de gamificacao nao carregado.", ephemeral=True); return
+            e = discord.Embed(title="🏆 Gamificacao", description="Perfil, ranking, missoes e conexoes.", color=discord.Color.purple())
+            await interaction.response.edit_message(embed=e, view=GamesHubView(cog, guild, user.id)); return
+
+        if cat == "invites":
+            cog = interaction.client.get_cog("InviteTracker")
+            if not cog:
+                await interaction.response.send_message("Modulo de convites nao carregado.", ephemeral=True); return
+            await interaction.response.edit_message(embed=discord.Embed(title="📨 Convites", description="Escolha uma acao.", color=discord.Color.green()), view=InvitesHubView(cog, guild, user.id)); return
+
+        if cat == "moderacao":
+            e = discord.Embed(title="🛡️ Moderacao & Logs", description="Acoes rapidas de moderacao (requer permissao).", color=discord.Color.red())
+            await interaction.response.edit_message(embed=e, view=ModHubView(guild, user.id)); return
+
+        if cat == "util":
+            e = discord.Embed(title="🧰 Ferramentas & Util", description="Ferramentas do servidor.", color=discord.Color.blurple())
+            await interaction.response.edit_message(embed=e, view=UtilHubView(guild, user.id)); return
+
+        if cat == "ia":
+            e = discord.Embed(title="🧠 IA & Memoria", description="Gerencie sua memoria e veja o status da IA.", color=discord.Color.teal())
+            await interaction.response.edit_message(embed=e, view=MemoryHubView(guild, user.id)); return
+
+        if cat == "admin":
+            if not user.guild_permissions.administrator:
+                await interaction.response.send_message("Apenas administradores.", ephemeral=True); return
+            e = discord.Embed(title="⚙️ Admin", description="Acoes administrativas.", color=discord.Color.dark_grey())
+            await interaction.response.edit_message(embed=e, view=AdminHubView(guild, user.id)); return
+
+        await interaction.response.send_message("Categoria nao reconhecida.", ephemeral=True)
+
+
+# ---- Hub views (compact, delegate to existing handlers/cogs) ----
+
+class EconomyHubView(discord.ui.View):
+    def __init__(self, cog, guild, user_id):
+        super().__init__(timeout=300); self.cog=cog; self.guild=guild; self.user_id=user_id
+    async def interaction_check(self, interaction):
+        if interaction.user.id!=self.user_id: await interaction.response.send_message("Abra seu proprio painel.", ephemeral=True); return False
+        return True
+    @discord.ui.button(label="Saldo", style=discord.ButtonStyle.secondary, emoji="👛")
+    async def bal(self, interaction: discord.Interaction, _):
+        a=self.cog.get_account(self.guild.id, interaction.user.id)
+        await interaction.response.send_message(f"💰 Saldo: **{a.get('balance',0)}** | Banco: **{a.get('bank',0)}**", ephemeral=True)
+    @discord.ui.button(label="Daily", style=discord.ButtonStyle.success, emoji="🎁")
+    async def daily(self, interaction: discord.Interaction, _):
+        # call cog method if exists
+        for name in ('claim_daily','daily'):
+            fn=getattr(self.cog,name,None)
+            if fn:
+                try:
+                    await fn(interaction); return
+                except TypeError:
+                    try: await interaction.response.send_message("Use o botao no contexto do comando original (limite da consolidacao).", ephemeral=True); return
+                    except: return
+        await interaction.response.send_message("Daily indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Work", style=discord.ButtonStyle.primary, emoji="🛠️")
+    async def work(self, interaction: discord.Interaction, _):
+        for name in ('work_cmd','work','do_work'):
+            fn=getattr(self.cog,name,None)
+            if fn:
+                try: await fn(interaction); return
+                except Exception: pass
+        await interaction.response.send_message("Work: use a opcao no /dropdashbord (acoes economicas) ou tente novamente.", ephemeral=True)
+    @discord.ui.button(label="Shop", style=discord.ButtonStyle.primary, emoji="🛒")
+    async def shop(self, interaction: discord.Interaction, _):
+        for name in ('shop_cmd','shop','open_shop'):
+            fn=getattr(self.cog,name,None)
+            if fn:
+                try: await fn(interaction); return
+                except Exception: pass
+        await interaction.response.send_message("Shop indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Ranking", style=discord.ButtonStyle.secondary, emoji="📊")
+    async def rank(self, interaction: discord.Interaction, _):
+        for name in ('ranking','ecoranking','leaderboard'):
+            fn=getattr(self.cog,name,None)
+            if fn:
+                try: await fn(interaction); return
+                except Exception: pass
+        await interaction.response.send_message("Ranking indisponivel.", ephemeral=True)
+
+
+class CasinoHubView(discord.ui.View):
+    def __init__(self, cog, guild, user_id):
+        super().__init__(timeout=300); self.cog=cog; self.guild=guild; self.user_id=user_id
+    async def interaction_check(self, interaction):
+        if interaction.user.id!=self.user_id: await interaction.response.send_message("Abra seu proprio painel.", ephemeral=True); return False
+        return True
+    async def _call(self, interaction, names):
+        for name in names:
+            fn=getattr(self.cog,name,None)
+            if fn:
+                try: await fn(interaction); return
+                except Exception: continue
+        await interaction.response.send_message("Abra o /dropdashbord e use esta acao pelo painel do modulo (ou verifique o modulo).", ephemeral=True)
+    @discord.ui.button(label="Coinflip", style=discord.ButtonStyle.secondary, emoji="🪙")
+    async def coin(self, interaction: discord.Interaction, _): await self._call(interaction, ('coinflip','coinflip_cmd'))
+    @discord.ui.button(label="Roleta", style=discord.ButtonStyle.secondary, emoji="🎡")
+    async def roulette(self, interaction: discord.Interaction, _): await self._call(interaction, ('roulette','roulette_cmd'))
+    @discord.ui.button(label="Crash", style=discord.ButtonStyle.secondary, emoji="📈")
+    async def crash(self, interaction: discord.Interaction, _): await self._call(interaction, ('crash','crash_cmd'))
+    @discord.ui.button(label="Blackjack", style=discord.ButtonStyle.secondary, emoji="🃏")
+    async def bj(self, interaction: discord.Interaction, _): await self._call(interaction, ('blackjack','blackjack_cmd'))
+    @discord.ui.button(label="Mines", style=discord.ButtonStyle.secondary, emoji="💣")
+    async def mines(self, interaction: discord.Interaction, _): await self._call(interaction, ('mines','mines_cmd'))
+
+
+class DropdownHubView(discord.ui.View):
+    def __init__(self, cog, guild, user_id):
+        super().__init__(timeout=300); self.cog=cog; self.guild=guild; self.user_id=user_id
+    async def interaction_check(self, interaction):
+        if interaction.user.id!=self.user_id: await interaction.response.send_message("Abra seu proprio painel.", ephemeral=True); return False
+        return True
+    @discord.ui.button(label="Painel", style=discord.ButtonStyle.primary, emoji="📂", row=0)
+    async def open_panel(self, interaction: discord.Interaction, _):
+        if hasattr(self.cog, 'open_painel'):
+            await self.cog.open_painel(interaction)
+        else:
+            await interaction.response.send_message("Modulo de dropdown indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Criar menu", style=discord.ButtonStyle.success, emoji="➕", row=0)
+    async def create_menu(self, interaction: discord.Interaction, _):
+        if hasattr(self.cog, 'open_create'):
+            await self.cog.open_create(interaction)
+        else:
+            await interaction.response.send_message("Modulo de dropdown indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Listar", style=discord.ButtonStyle.secondary, emoji="📋", row=0)
+    async def list_menus(self, interaction: discord.Interaction, _):
+        if hasattr(self.cog, 'send_list'):
+            await self.cog.send_list(interaction)
+        else:
+            await interaction.response.send_message("Modulo de dropdown indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Info", style=discord.ButtonStyle.secondary, emoji="ℹ️", row=1)
+    async def info_menu(self, interaction: discord.Interaction, _):
+        if hasattr(self.cog, 'prompt_info'):
+            await self.cog.prompt_info(interaction)
+        else:
+            await interaction.response.send_message("Modulo de dropdown indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Adicionar opcao", style=discord.ButtonStyle.secondary, emoji="🧩", row=1)
+    async def add_option(self, interaction: discord.Interaction, _):
+        if hasattr(self.cog, 'prompt_add_option'):
+            await self.cog.prompt_add_option(interaction)
+        else:
+            await interaction.response.send_message("Modulo de dropdown indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Publicar", style=discord.ButtonStyle.secondary, emoji="📣", row=1)
+    async def publish_menu(self, interaction: discord.Interaction, _):
+        if hasattr(self.cog, 'prompt_publish'):
+            await self.cog.prompt_publish(interaction)
+        else:
+            await interaction.response.send_message("Modulo de dropdown indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Excluir", style=discord.ButtonStyle.danger, emoji="🗑️", row=1)
+    async def delete_menu(self, interaction: discord.Interaction, _):
+        if hasattr(self.cog, 'prompt_delete'):
+            await self.cog.prompt_delete(interaction)
+        else:
+            await interaction.response.send_message("Modulo de dropdown indisponivel.", ephemeral=True)
+
+
+class GamesHubView(discord.ui.View):
+    def __init__(self, cog, guild, user_id):
+        super().__init__(timeout=300); self.cog=cog; self.guild=guild; self.user_id=user_id
+    async def interaction_check(self, interaction):
+        if interaction.user.id!=self.user_id: await interaction.response.send_message("Abra seu proprio painel.", ephemeral=True); return False
+        return True
+    @discord.ui.button(label="Perfil", style=discord.ButtonStyle.primary, emoji="👤")
+    async def profile(self, interaction: discord.Interaction, _):
+        for n in ('profile','profile_cmd'): 
+            fn=getattr(self.cog,n,None)
+            if fn:
+                try: await fn(interaction); return
+                except Exception: pass
+        await interaction.response.send_message("Perfil indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Missoes", style=discord.ButtonStyle.secondary, emoji="🎯")
+    async def missions(self, interaction: discord.Interaction, _):
+        for n in ('missions','missions_cmd'):
+            fn=getattr(self.cog,n,None)
+            if fn:
+                try: await fn(interaction); return
+                except Exception: pass
+        await interaction.response.send_message("Missoes indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Ranking", style=discord.ButtonStyle.secondary, emoji="🏆")
+    async def ranking(self, interaction: discord.Interaction, _):
+        for n in ('ranking','leaderboard'):
+            fn=getattr(self.cog,n,None)
+            if fn:
+                try: await fn(interaction); return
+                except Exception: pass
+        await interaction.response.send_message("Ranking indisponivel.", ephemeral=True)
+
+
+class InvitesHubView(discord.ui.View):
+    def __init__(self, cog, guild, user_id):
+        super().__init__(timeout=300); self.cog=cog; self.guild=guild; self.user_id=user_id
+    async def interaction_check(self, interaction):
+        if interaction.user.id!=self.user_id: await interaction.response.send_message("Abra seu proprio painel.", ephemeral=True); return False
+        return True
+    @discord.ui.button(label="Meus convites", style=discord.ButtonStyle.primary, emoji="📨")
+    async def myinv(self, interaction: discord.Interaction, _):
+        for n in ('invites','invites_cmd'):
+            fn=getattr(self.cog,n,None)
+            if fn:
+                try: await fn(interaction, interaction.user); return
+                except TypeError:
+                    try: await fn(interaction); return
+                    except Exception: pass
+        await interaction.response.send_message("Indisponivel.", ephemeral=True)
+    @discord.ui.button(label="Ranking convites", style=discord.ButtonStyle.secondary, emoji="🏅")
+    async def rank(self, interaction: discord.Interaction, _):
+        for n in ('inviterank','invite_rank'):
+            fn=getattr(self.cog,n,None)
+            if fn:
+                try: await fn(interaction); return
+                except Exception: pass
+        await interaction.response.send_message("Indisponivel.", ephemeral=True)
+
+
+class ModHubView(discord.ui.View):
+    def __init__(self, guild, user_id):
+        super().__init__(timeout=300); self.guild=guild; self.user_id=user_id
+    async def interaction_check(self, interaction):
+        if interaction.user.id!=self.user_id: await interaction.response.send_message("Abra seu proprio painel.", ephemeral=True); return False
+        return True
+    @discord.ui.button(label="Painel Mod", style=discord.ButtonStyle.danger, emoji="🛡️")
+    async def panel(self, interaction: discord.Interaction, _):
+        if not interaction.user.guild_permissions.manage_guild:
+            await interaction.response.send_message("Sem permissao.", ephemeral=True); return
+        await _dd_modpanel(interaction)
+    @discord.ui.button(label="Lock canal", style=discord.ButtonStyle.secondary, emoji="🔒")
+    async def lock(self, interaction: discord.Interaction, _): await _dd_lock(interaction)
+    @discord.ui.button(label="Unlock canal", style=discord.ButtonStyle.secondary, emoji="🔓")
+    async def unlock(self, interaction: discord.Interaction, _): await _dd_unlock(interaction)
+    @discord.ui.button(label="Modlog", style=discord.ButtonStyle.secondary, emoji="📜")
+    async def modlog(self, interaction: discord.Interaction, _): await _dd_modlog(interaction, 10)
+
+
+class UtilHubView(discord.ui.View):
+    def __init__(self, guild, user_id):
+        super().__init__(timeout=300); self.guild=guild; self.user_id=user_id
+    async def interaction_check(self, interaction):
+        if interaction.user.id!=self.user_id: await interaction.response.send_message("Abra seu proprio painel.", ephemeral=True); return False
+        return True
+    @discord.ui.button(label="Server info", style=discord.ButtonStyle.secondary, emoji="🏠")
+    async def sinfo(self, interaction: discord.Interaction, _): await _dd_serverinfo(interaction)
+    @discord.ui.button(label="Avatar", style=discord.ButtonStyle.secondary, emoji="🖼️")
+    async def av(self, interaction: discord.Interaction, _): await _dd_avatar(interaction, interaction.user)
+    @discord.ui.button(label="Roles", style=discord.ButtonStyle.secondary, emoji="🏷️")
+    async def roles(self, interaction: discord.Interaction, _): await _dd_roles(interaction)
+    @discord.ui.button(label="Canais", style=discord.ButtonStyle.secondary, emoji="📁")
+    async def channels(self, interaction: discord.Interaction, _): await _dd_channels(interaction)
+    @discord.ui.button(label="Members", style=discord.ButtonStyle.secondary, emoji="👥")
+    async def members(self, interaction: discord.Interaction, _): await _dd_members(interaction)
+
+
+class MemoryHubView(discord.ui.View):
+    def __init__(self, guild, user_id):
+        super().__init__(timeout=300); self.guild=guild; self.user_id=user_id
+    async def interaction_check(self, interaction):
+        if interaction.user.id!=self.user_id: await interaction.response.send_message("Abra seu proprio painel.", ephemeral=True); return False
+        return True
+    @discord.ui.button(label="Ver minha memoria", style=discord.ButtonStyle.primary, emoji="🧠")
+    async def viewmem(self, interaction: discord.Interaction, _):
+        cog = interaction.client.get_cog("UserMemory")
+        if not cog:
+            await interaction.response.send_message("Modulo de memoria nao carregado.", ephemeral=True); return
+        # try common methods
+        for n in ('memory_view','list_memory','view'):
+            fn=getattr(cog,n,None)
+            if fn:
+                try: await fn(interaction); return
+                except TypeError:
+                    try: await fn(interaction, interaction.user); return
+                    except Exception: pass
+        await interaction.response.send_message("Use o painel de memoria (indisponivel via atalho).", ephemeral=True)
+    @discord.ui.button(label="Limpar memoria", style=discord.ButtonStyle.danger, emoji="🗑️")
+    async def clearmem(self, interaction: discord.Interaction, _):
+        cog = interaction.client.get_cog("UserMemory")
+        if not cog:
+            await interaction.response.send_message("Modulo de memoria nao carregado.", ephemeral=True); return
+        for n in ('memory_clear','clear_memory'):
+            fn=getattr(cog,n,None)
+            if fn:
+                try: await fn(interaction); return
+                except Exception: pass
+        await interaction.response.send_message("Indisponivel.", ephemeral=True)
+
+
+class AdminHubView(discord.ui.View):
+    def __init__(self, guild, user_id):
+        super().__init__(timeout=300); self.guild=guild; self.user_id=user_id
+    async def interaction_check(self, interaction):
+        if interaction.user.id!=self.user_id: await interaction.response.send_message("Abra seu proprio painel.", ephemeral=True); return False
+        return True
+    @discord.ui.button(label="Sync comandos", style=discord.ButtonStyle.primary, emoji="🔄")
+    async def sync(self, interaction: discord.Interaction, _): await _dd_sync(interaction)
+    @discord.ui.button(label="Comandos custom", style=discord.ButtonStyle.secondary, emoji="🧩")
+    async def customs(self, interaction: discord.Interaction, _): await _dd_commands(interaction)
+    @discord.ui.button(label="Todos comandos", style=discord.ButtonStyle.secondary, emoji="📋")
+    async def allcmds(self, interaction: discord.Interaction, _): await _dd_allcommands(interaction)
+    @discord.ui.button(label="Mod panel", style=discord.ButtonStyle.secondary, emoji="🛡️")
+    async def modp(self, interaction: discord.Interaction, _): await _dd_modpanel(interaction)
+
+
+@bot.tree.command(name="dropdashbord", description="Central King XF: acesse todos os comandos em um so lugar.")
+@app_commands.describe(
+    categoria="Abrir direto em uma categoria (opcional)",
+    acao="Acao rapida (opcional)",
+    texto="Texto/argumento (para poll, request, etc.)",
+    usuario="Usuario alvo (quando aplicavel)",
+    quantidade="Quantidade (quando aplicavel)",
+)
+@app_commands.choices(categoria=[
+    app_commands.Choice(name="Economia", value="economia"),
+    app_commands.Choice(name="Cassino/Jogos", value="casino"),
+    app_commands.Choice(name="Sorteios", value="sorteio"),
+    app_commands.Choice(name="Tickets", value="tickets"),
+    app_commands.Choice(name="Dropdown Menus", value="dropdown"),
+    app_commands.Choice(name="Embed Editor", value="embed"),
+    app_commands.Choice(name="Boas-vindas", value="welcome"),
+    app_commands.Choice(name="Gamificacao", value="games"),
+    app_commands.Choice(name="Convites", value="invites"),
+    app_commands.Choice(name="Moderacao/Logs", value="moderacao"),
+    app_commands.Choice(name="Ferramentas/Util", value="util"),
+    app_commands.Choice(name="IA & Memoria", value="ia"),
+    app_commands.Choice(name="Admin", value="admin"),
+])
+@app_commands.choices(acao=[
+    app_commands.Choice(name="abrir painel", value="painel"),
+    app_commands.Choice(name="sync (admin)", value="sync"),
+    app_commands.Choice(name="poll (util)", value="poll"),
+    app_commands.Choice(name="serverinfo", value="serverinfo"),
+    app_commands.Choice(name="userinfo", value="userinfo"),
+    app_commands.Choice(name="avatar", value="avatar"),
+    app_commands.Choice(name="roles", value="roles"),
+    app_commands.Choice(name="channels", value="channels"),
+    app_commands.Choice(name="members", value="members"),
+    app_commands.Choice(name="lock", value="lock"),
+    app_commands.Choice(name="unlock", value="unlock"),
+    app_commands.Choice(name="modlog", value="modlog"),
+    app_commands.Choice(name="commands", value="commands"),
+    app_commands.Choice(name="allcommands", value="allcommands"),
+    app_commands.Choice(name="modpanel", value="modpanel"),
+    app_commands.Choice(name="request", value="request"),
+])
+async def dropdashbord(
+    interaction: discord.Interaction,
+    categoria: app_commands.Choice[str] | None = None,
+    acao: app_commands.Choice[str] | None = None,
+    texto: str | None = None,
+    usuario: discord.Member | None = None,
+    quantidade: int | None = None,
+) -> None:
+    # quick actions
+    action = acao.value if acao else None
+    if action == "sync":
+        await _dd_sync(interaction); return
+    if action == "poll":
+        # texto format: "Pergunta | opcao1 | opcao2"
+        if not texto or "|" not in texto:
+            await interaction.response.send_message("Para poll, informe em `texto`: `Pergunta | opcao1 | opcao2`", ephemeral=True); return
+        parts = [p.strip() for p in texto.split("|") if p.strip()]
+        if len(parts) < 3:
+            await interaction.response.send_message("Formato: `Pergunta | opcao1 | opcao2`", ephemeral=True); return
+        await _dd_poll(interaction, parts[0], "|".join(parts[1:])); return
+    if action == "serverinfo":
+        await _dd_serverinfo(interaction); return
+    if action == "userinfo":
+        await _dd_userinfo(interaction, usuario); return
+    if action == "avatar":
+        await _dd_avatar(interaction, usuario); return
+    if action == "roles":
+        await _dd_roles(interaction); return
+    if action == "channels":
+        await _dd_channels(interaction); return
+    if action == "members":
+        await _dd_members(interaction); return
+    if action == "lock":
+        await _dd_lock(interaction); return
+    if action == "unlock":
+        await _dd_unlock(interaction); return
+    if action == "modlog":
+        await _dd_modlog(interaction, quantidade or 10); return
+    if action == "commands":
+        await _dd_commands(interaction); return
+    if action == "allcommands":
+        await _dd_allcommands(interaction); return
+    if action == "modpanel":
+        await _dd_modpanel(interaction); return
+    if action == "request":
+        if not texto:
+            await interaction.response.send_message("Informe o pedido no campo `texto`.", ephemeral=True); return
+        await _dd_request(interaction, texto); return
+
+    # category direct open: simulate select
+    if categoria and categoria.value:
+        # build a fake interaction flow by sending panel pre-opened? easiest: open central and instruct,
+        # but better: handle category directly.
+        # We'll reuse the select callback logic by instantiating a selector and calling its handler via a small helper.
+        view = DropCentralView(interaction.guild, interaction.user.id)
+        embed = _central_embed(interaction.guild)
+        # pre-select: just show the category hub directly by constructing a synthetic call
+        sel = DropCategorySelect(interaction.guild, interaction.user.id)
+        # monkey: set values
+        sel._selected_values = [categoria.value]  # type: ignore
+        # Instead of faking, just send central view and also show hint
+        embed.description = (embed.description or "") + f"\n\n➡️ Categoria selecionada: **{categoria.name}** — escolha no menu abaixo."
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+        return
+
+    # default: open central panel
+    await interaction.response.send_message(embed=_central_embed(interaction.guild), view=DropCentralView(interaction.guild, interaction.user.id), ephemeral=True)
 
 
 if __name__ == "__main__":

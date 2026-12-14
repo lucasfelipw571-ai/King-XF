@@ -464,6 +464,91 @@ class TicketStaffRoleSelect(discord.ui.RoleSelect):
         )
 
 
+class TicketActionSelect(discord.ui.Select):
+    def __init__(self, view: "TicketDashboardView"):
+        self.dash = view
+        options = [
+            discord.SelectOption(label="Publicar painel", value="post_panel", description="Envia o painel de tickets no canal atual", emoji="📨"),
+            discord.SelectOption(label="Listar tickets abertos", value="list_tickets", description="Mostra os tickets abertos", emoji="📋"),
+            discord.SelectOption(label="Personalizar painel", value="customize_panel", description="Título, descrição, cor e rodapé", emoji="📝"),
+            discord.SelectOption(label="Personalizar botão", value="customize_button", description="Texto, emoji e cor do botão", emoji="🔘"),
+            discord.SelectOption(label="Mensagem do ticket", value="customize_ticket_message", description="Mensagem inicial dentro do ticket", emoji="💬"),
+            discord.SelectOption(label="Pré-visualizar painel", value="preview_panel", description="Ver como o painel ficará", emoji="👁️"),
+            discord.SelectOption(label="Limpar configuração", value="clear_config", description="Reseta categoria, logs e equipe", emoji="🧹"),
+        ]
+        super().__init__(placeholder="Escolha uma ação do painel de tickets...", min_values=1, max_values=1, options=options, row=3)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if not self.dash._manager_only(interaction) or interaction.guild is None:
+            await interaction.response.send_message("Only server managers can use this dashboard.", ephemeral=True)
+            return
+        action = self.values[0]
+        cog = self.dash.cog
+        guild = interaction.guild
+        if action == "post_panel":
+            config = cog.guild_config(guild.id)
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            channel = interaction.channel
+            if not isinstance(channel, discord.TextChannel):
+                await interaction.followup.send("Use this dashboard inside a text channel.", ephemeral=True)
+                return
+            me = guild.me
+            perms = channel.permissions_for(me) if me else None
+            if perms is None or not perms.send_messages or not perms.embed_links:
+                await interaction.followup.send("I need permission to send messages and embeds in this channel.", ephemeral=True)
+                return
+            try:
+                panel_message = await channel.send(embed=make_ticket_panel_embed(config), view=TicketPanelView(cog))
+            except discord.Forbidden:
+                await interaction.followup.send("I need permission to send messages and embeds in this channel.", ephemeral=True)
+                return
+            except discord.HTTPException:
+                await interaction.followup.send("Discord could not post the ticket panel. Please try again.", ephemeral=True)
+                return
+            config.setdefault("panel_messages", []).append({"channel_id": panel_message.channel.id, "message_id": panel_message.id})
+            config["panel_messages"] = config["panel_messages"][-20:]
+            cog.save()
+            await interaction.followup.send(f"Ticket panel posted in {channel.mention}.", ephemeral=True)
+            return
+        if action == "list_tickets":
+            config = cog.guild_config(guild.id)
+            tickets = [(cid, t) for cid, t in config["tickets"].items() if t.get("status") == "open"]
+            embed = discord.Embed(title="Tickets de suporte abertos", color=discord.Color.blurple())
+            if not tickets:
+                embed.description = "Não há tickets abertos no momento."
+            else:
+                for cid, t in tickets[:25]:
+                    ch = guild.get_channel(int(cid))
+                    owner_id = int(t.get("user_id", 0))
+                    claimer_id = int(t.get("claimed_by", 0))
+                    chv = ch.mention if ch else f"Canal `{cid}`"
+                    claimer = f" • Responsável: <@{claimer_id}>" if claimer_id else " • Sem responsável"
+                    embed.add_field(name=str(t.get("subject", "Solicitação de suporte"))[:256], value=f"{chv} • Aberto por <@{owner_id}>{claimer}", inline=False)
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
+        if action == "customize_panel":
+            await interaction.response.send_modal(TicketPanelSettingsModal(cog, guild.id))
+            return
+        if action == "customize_button":
+            await interaction.response.send_modal(TicketButtonSettingsModal(cog, guild.id))
+            return
+        if action == "customize_ticket_message":
+            await interaction.response.send_modal(TicketGreetingSettingsModal(cog, guild.id))
+            return
+        if action == "preview_panel":
+            config = cog.guild_config(guild.id)
+            await interaction.response.send_message(embed=make_ticket_panel_embed(config), view=TicketPanelPreviewView(cog, guild.id), ephemeral=True)
+            return
+        if action == "clear_config":
+            config = cog.guild_config(guild.id)
+            config["category_id"] = None
+            config["log_channel_id"] = None
+            config["staff_role_ids"] = []
+            cog.save()
+            await interaction.response.edit_message(embed=cog.dashboard_embed(guild), view=TicketDashboardView(cog))
+            return
+
+
 class TicketDashboardView(discord.ui.View):
     def __init__(self, cog: "TicketCog") -> None:
         super().__init__(timeout=600)
@@ -471,164 +556,17 @@ class TicketDashboardView(discord.ui.View):
         self.add_item(TicketCategorySelect(cog))
         self.add_item(TicketLogChannelSelect(cog))
         self.add_item(TicketStaffRoleSelect(cog))
+        self.add_item(TicketActionSelect(self))
 
     def _manager_only(self, interaction: discord.Interaction) -> bool:
         return can_manage_tickets(interaction)
 
-    @discord.ui.button(label="Atualizar", emoji="🔄", style=discord.ButtonStyle.secondary, row=3)
-    async def refresh(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
+    @discord.ui.button(label="Atualizar", emoji="🔄", style=discord.ButtonStyle.secondary, row=4)
+    async def refresh(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not self._manager_only(interaction) or interaction.guild is None:
-            await interaction.response.send_message(
-                "Only server managers can use this dashboard.", ephemeral=True
-            )
+            await interaction.response.send_message("Only server managers can use this dashboard.", ephemeral=True)
             return
-        await interaction.response.edit_message(
-            embed=self.cog.dashboard_embed(interaction.guild), view=self
-        )
-
-    @discord.ui.button(label="Publicar painel aqui", emoji="📨", style=discord.ButtonStyle.primary, row=3)
-    async def post_panel(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if not self._manager_only(interaction) or interaction.guild is None:
-            await interaction.response.send_message(
-                "Only server managers can use this dashboard.", ephemeral=True
-            )
-            return
-        config = self.cog.guild_config(interaction.guild.id)
-        category = interaction.guild.get_channel(int(config.get("category_id") or 0))
-        log_channel = interaction.guild.get_channel(int(config.get("log_channel_id") or 0))
-        roles = [
-            interaction.guild.get_role(int(role_id))
-            for role_id in config.get("staff_role_ids", [])
-        ]
-        roles = [role for role in roles if role is not None]
-        if not isinstance(category, discord.CategoryChannel) or not isinstance(
-            log_channel, discord.TextChannel
-        ) or not roles:
-            await interaction.response.send_message(
-                "Choose a ticket category, a transcript channel, and at least one support role first.",
-                ephemeral=True,
-            )
-            return
-        if not isinstance(interaction.channel, discord.TextChannel):
-            await interaction.response.send_message(
-                "Post the ticket panel from a regular text channel.", ephemeral=True
-            )
-            return
-        panel_embed = make_ticket_panel_embed(config)
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            panel_message = await interaction.channel.send(
-                embed=panel_embed,
-                view=TicketPanelView(self.cog, interaction.guild.id),
-            )
-        except discord.Forbidden:
-            await interaction.followup.send(
-                "I need permission to send messages and embeds in this channel.", ephemeral=True
-            )
-            return
-        except discord.HTTPException:
-            await interaction.followup.send(
-                "Discord could not post the ticket panel. Please try again.", ephemeral=True
-            )
-            return
-        config.setdefault("panel_messages", []).append(
-            {"channel_id": panel_message.channel.id, "message_id": panel_message.id}
-        )
-        self.cog.save()
-        await interaction.followup.send(
-            "The support panel has been posted in this channel.", ephemeral=True
-        )
-
-    @discord.ui.button(label="Tickets abertos", emoji="📂", style=discord.ButtonStyle.secondary, row=3)
-    async def list_tickets(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if not self._manager_only(interaction) or interaction.guild is None:
-            await interaction.response.send_message(
-                "Only server managers can use this dashboard.", ephemeral=True
-            )
-            return
-        config = self.cog.guild_config(interaction.guild.id)
-        tickets = [
-            (channel_id, ticket)
-            for channel_id, ticket in config["tickets"].items()
-            if ticket.get("status") == "open"
-        ]
-        embed = discord.Embed(title="Tickets de suporte abertos", color=discord.Color.blurple())
-        if not tickets:
-            embed.description = "Não há tickets abertos no momento."
-        else:
-            for channel_id, ticket in tickets[:25]:
-                channel = interaction.guild.get_channel(int(channel_id))
-                owner_id = int(ticket.get("user_id", 0))
-                claimer_id = int(ticket.get("claimed_by", 0))
-                channel_value = channel.mention if channel else f"Canal `{channel_id}`"
-                claimer = f" • Responsável: <@{claimer_id}>" if claimer_id else " • Sem responsável"
-                embed.add_field(
-                    name=str(ticket.get("subject", "Solicitação de suporte"))[:256],
-                    value=f"{channel_value} • Aberto por <@{owner_id}>{claimer}",
-                    inline=False,
-                )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-
-    @discord.ui.button(label="Personalizar painel", emoji="📝", style=discord.ButtonStyle.primary, row=4)
-    async def customize_panel(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if not self._manager_only(interaction) or interaction.guild is None:
-            await interaction.response.send_message(
-                "Only server managers can use this dashboard.", ephemeral=True
-            )
-            return
-        await interaction.response.send_modal(
-            TicketPanelSettingsModal(self.cog, interaction.guild.id)
-        )
-
-    @discord.ui.button(label="Personalizar botão", emoji="🔘", style=discord.ButtonStyle.secondary, row=4)
-    async def customize_button(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if not self._manager_only(interaction) or interaction.guild is None:
-            await interaction.response.send_message(
-                "Only server managers can use this dashboard.", ephemeral=True
-            )
-            return
-        await interaction.response.send_modal(
-            TicketButtonSettingsModal(self.cog, interaction.guild.id)
-        )
-
-    @discord.ui.button(label="Mensagem do ticket", emoji="💬", style=discord.ButtonStyle.secondary, row=4)
-    async def customize_ticket_message(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if not self._manager_only(interaction) or interaction.guild is None:
-            await interaction.response.send_message(
-                "Only server managers can use this dashboard.", ephemeral=True
-            )
-            return
-        await interaction.response.send_modal(
-            TicketGreetingSettingsModal(self.cog, interaction.guild.id)
-        )
-
-    @discord.ui.button(label="Pré-visualizar painel", emoji="👁️", style=discord.ButtonStyle.secondary, row=4)
-    async def preview_panel(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        if not self._manager_only(interaction) or interaction.guild is None:
-            await interaction.response.send_message(
-                "Only server managers can use this dashboard.", ephemeral=True
-            )
-            return
-        config = self.cog.guild_config(interaction.guild.id)
-        await interaction.response.send_message(
-            embed=make_ticket_panel_embed(config),
-            view=TicketPanelPreviewView(self.cog, interaction.guild.id),
-            ephemeral=True,
-        )
+        await interaction.response.edit_message(embed=self.cog.dashboard_embed(interaction.guild), view=self)
 
 
 class TicketCog(commands.Cog):

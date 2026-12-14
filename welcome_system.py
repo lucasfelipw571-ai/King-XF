@@ -127,64 +127,40 @@ class WelcomeEditModal(discord.ui.Modal, title="Personalizar boas-vindas"):
         await interaction.response.send_message("Welcome message saved.", ephemeral=True)
 
 
+class WelcomeActionSelect(discord.ui.Select):
+    def __init__(self, cog: "WelcomeCog", guild_id: int):
+        self.cog = cog
+        self.guild_id = guild_id
+        options = [
+            discord.SelectOption(label="Escolher canal", value="channel", emoji="📢", description="Definir canal de boas-vindas"),
+            discord.SelectOption(label="Personalizar mensagem", value="edit", emoji="✏️", description="Editar embed de boas-vindas"),
+            discord.SelectOption(label="Ativar/desativar DM", value="dm", emoji="📩", description="Ligar ou desligar DM de boas-vindas"),
+            discord.SelectOption(label="Testar", value="test", emoji="🧪", description="Visualizar prévia da mensagem"),
+        ]
+        super().__init__(placeholder="Escolha uma ação de boas-vindas...", min_values=1, max_values=1, options=options)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        cfg = self.cog.config(self.guild_id)
+        action = self.values[0]
+        if action == "channel":
+            await interaction.response.send_message("Select the channel where new members should be welcomed.", view=WelcomeChannelSelect(self.cog, self.guild_id), ephemeral=True)
+        elif action == "edit":
+            await interaction.response.send_modal(WelcomeEditModal(self.cog, self.guild_id, self.cog.config(self.guild_id).get("embed", {})))
+        elif action == "dm":
+            cfg["dm_enabled"] = not bool(cfg.get("dm_enabled"))
+            self.cog.save()
+            await interaction.response.edit_message(embed=self.cog.dashboard_embed(self.guild_id), view=WelcomeDashboard(self.cog, self.guild_id))
+        elif action == "test":
+            embed = make_embed(cfg.get("embed", DEFAULT_EMBED), interaction.user)
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
 class WelcomeDashboard(discord.ui.View):
     def __init__(self, cog: "WelcomeCog", guild_id: int):
         super().__init__(timeout=300)
         self.cog = cog
         self.guild_id = guild_id
-
-    @discord.ui.button(label="Escolher canal", style=discord.ButtonStyle.primary, row=0)
-    async def channel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message(
-            "Select the channel where new members should be welcomed.",
-            view=WelcomeChannelSelect(self.cog, self.guild_id),
-            ephemeral=True,
-        )
-
-    @discord.ui.button(label="Personalizar mensagem", style=discord.ButtonStyle.secondary, row=0)
-    async def edit_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(
-            WelcomeEditModal(self.cog, self.guild_id, self.cog.config(self.guild_id).get("embed", {}))
-        )
-
-    @discord.ui.button(label="Ativar/desativar DM", style=discord.ButtonStyle.secondary, row=1)
-    async def dm_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        config = self.cog.config(self.guild_id)
-        config["dm_enabled"] = not config.get("dm_enabled", False)
-        self.cog.save()
-        state = "enabled" if config["dm_enabled"] else "disabled"
-        await interaction.response.send_message(f"Welcome direct messages are now **{state}**.", ephemeral=True)
-
-    @discord.ui.button(label="Pré-visualizar", style=discord.ButtonStyle.success, row=1)
-    async def preview_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("This preview is only available in a server.", ephemeral=True)
-            return
-        await interaction.response.send_message(
-            embed=make_embed(self.cog.config(self.guild_id).get("embed", DEFAULT_EMBED), interaction.user),
-            ephemeral=True,
-        )
-
-
-class WelcomeChannelSelect(discord.ui.View):
-    def __init__(self, cog: "WelcomeCog", guild_id: int):
-        super().__init__(timeout=180)
-        self.add_item(WelcomeTextChannel(cog, guild_id))
-
-
-class WelcomeTextChannel(discord.ui.ChannelSelect):
-    def __init__(self, cog: "WelcomeCog", guild_id: int):
-        super().__init__(placeholder="Escolha o canal de boas-vindas", channel_types=[discord.ChannelType.text])
-        self.cog = cog
-        self.guild_id = guild_id
-
-    async def callback(self, interaction: discord.Interaction):
-        channel = self.values[0]
-        config = self.cog.config(self.guild_id)
-        config["channel_id"] = channel.id
-        self.cog.save()
-        await interaction.response.send_message(f"Welcome channel set to {channel.mention}.", ephemeral=True)
-
+        self.add_item(WelcomeActionSelect(cog, guild_id))
 
 class WelcomeCog(commands.Cog):
     def __init__(self, bot: commands.Bot):

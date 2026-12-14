@@ -518,11 +518,63 @@ class AdminCoinModal(discord.ui.Modal):
             )
 
 
+class EconomyActionSelect(discord.ui.Select):
+    def __init__(self, cog: "EconomyCog", guild_id: int):
+        self.cog = cog
+        self.guild_id = guild_id
+        options = [
+            discord.SelectOption(label="Minimums", value="core", description="Min/max de work, mine e fish", emoji="📊"),
+            discord.SelectOption(label="Daily", value="rewards", description="Configurar recompensa diária/streak", emoji="📅"),
+            discord.SelectOption(label="Cooldowns", value="cooldowns", description="Cooldowns de work/mine/fish", emoji="⏱️"),
+            discord.SelectOption(label="Ores", value="ores", description="Chances de minérios", emoji="⛏️"),
+            discord.SelectOption(label="Fish", value="fish", description="Chances de peixes", emoji="🎣"),
+            discord.SelectOption(label="Adicionar produto", value="add_product", description="Cadastrar item na loja", emoji="➕"),
+            discord.SelectOption(label="Remover produto", value="remove_product", description="Remover item da loja por ID", emoji="➖"),
+            discord.SelectOption(label="Coin", value="coin", description="Nome/emoji da moeda", emoji="🪙"),
+            discord.SelectOption(label="Dar moedas", value="admin_give", description="Adicionar moedas a um membro", emoji="💰"),
+            discord.SelectOption(label="Tirar moedas", value="admin_take", description="Remover moedas de um membro", emoji="🧾"),
+            discord.SelectOption(label="Atualizar painel", value="refresh", description="Recarregar o painel", emoji="🔄"),
+        ]
+        super().__init__(placeholder="Escolha uma configuração...", min_values=1, max_values=1, options=options)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        view = self.view
+        if not isinstance(view, EconomyDashboard) or not await view.manager(interaction):
+            return
+        action = self.values[0]
+        if action == "core":
+            await interaction.response.send_modal(CoreModal(self.cog, self.guild_id))
+        elif action == "rewards":
+            await interaction.response.send_modal(RewardsModal(self.cog, self.guild_id))
+        elif action == "cooldowns":
+            await interaction.response.send_modal(CooldownModal(self.cog, self.guild_id))
+        elif action == "ores":
+            await interaction.response.send_modal(OreRatesModal(self.cog, self.guild_id))
+        elif action == "fish":
+            await interaction.response.send_modal(FishRatesModal(self.cog, self.guild_id))
+        elif action == "add_product":
+            await interaction.response.send_modal(ProductModal(self.cog, self.guild_id))
+        elif action == "remove_product":
+            await interaction.response.send_modal(RemoveProductModal(self.cog, self.guild_id))
+        elif action == "coin":
+            await interaction.response.send_modal(CoinModal(self.cog, self.guild_id))
+        elif action == "admin_give":
+            await interaction.response.send_modal(AdminCoinModal(self.cog, self.guild_id, "give"))
+        elif action == "admin_take":
+            await interaction.response.send_modal(AdminCoinModal(self.cog, self.guild_id, "take"))
+        elif action == "refresh":
+            await interaction.response.edit_message(
+                embed=self.cog.dashboard_embed(self.guild_id),
+                view=EconomyDashboard(self.cog, self.guild_id),
+            )
+
+
 class EconomyDashboard(discord.ui.View):
     def __init__(self, cog: "EconomyCog", guild_id: int):
         super().__init__(timeout=300)
         self.cog = cog
         self.guild_id = guild_id
+        self.add_item(EconomyActionSelect(cog, guild_id))
         add_language_button(self, guild_id)
 
     async def manager(self, interaction: discord.Interaction) -> bool:
@@ -531,62 +583,85 @@ class EconomyDashboard(discord.ui.View):
             return False
         return True
 
-    @discord.ui.button(label="Minimums", style=discord.ButtonStyle.primary, row=0)
-    async def core(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(CoreModal(self.cog, self.guild_id))
 
-    @discord.ui.button(label="Daily", style=discord.ButtonStyle.primary, row=0)
-    async def rewards(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(RewardsModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Cooldowns", style=discord.ButtonStyle.secondary, row=0)
-    async def cooldowns(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(CooldownModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Ores", style=discord.ButtonStyle.secondary, row=1)
-    async def ores(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(OreRatesModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Fish", style=discord.ButtonStyle.secondary, row=1)
-    async def fish(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(FishRatesModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Adicionar", style=discord.ButtonStyle.success, row=1)
-    async def add_product(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(ProductModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Remover", style=discord.ButtonStyle.danger, row=2)
-    async def remove_product(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(RemoveProductModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Coin", style=discord.ButtonStyle.primary, row=3)
-    async def coin(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(CoinModal(self.cog, self.guild_id))
-
-    @discord.ui.button(label="Atualizar", style=discord.ButtonStyle.secondary, row=2)
-    async def refresh(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.edit_message(
-            embed=self.cog.dashboard_embed(self.guild_id),
-            view=EconomyDashboard(self.cog, self.guild_id),
+class ShopBuySelect(discord.ui.Select):
+    def __init__(self, cog: "EconomyCog", guild_id: int, page: int = 0):
+        self.cog = cog
+        self.guild_id = guild_id
+        self.page = page
+        config = cog.config(guild_id)
+        products = config["shop"]
+        per_page = 25
+        start = page * per_page
+        chunk = products[start:start + per_page]
+        options: list[discord.SelectOption] = []
+        for product in chunk:
+            price = coin_label(config, int(product["price"]), short=True)
+            label = f"{product['name']} — {price}"[:100]
+            detail = (product.get("description") or "").strip()
+            if not detail:
+                detail = f"Cargo <@&{product['role_id']}>" if product["kind"] == "cargo" and product.get("role_id") else str(product.get("kind", "item"))
+            options.append(discord.SelectOption(
+                label=label,
+                value=str(product["id"]),
+                description=detail[:100],
+                emoji=str(config.get("coin_emoji") or "🪙")[:2],
+            ))
+        if not options:
+            options = [discord.SelectOption(label="Nenhum produto disponível", value="none", description="Sem itens na loja")]
+        super().__init__(
+            placeholder="Pick an item to buy...",
+            min_values=1,
+            max_values=1,
+            options=options,
+            disabled=not products,
         )
 
-    @discord.ui.button(label="Dar moedas", style=discord.ButtonStyle.success, row=4)
-    async def admin_give(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(AdminCoinModal(self.cog, self.guild_id, "give"))
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if self.values[0] == "none":
+            await interaction.response.send_message("No products available.", ephemeral=True)
+            return
+        product_id = int(self.values[0])
+        result = await self.cog.buy(interaction.guild, interaction.user, product_id)
+        if interaction.response.is_done():
+            await interaction.followup.send(result, ephemeral=True)
+        else:
+            await interaction.response.send_message(result, ephemeral=True)
 
-    @discord.ui.button(label="Tirar moedas", style=discord.ButtonStyle.danger, row=4)
-    async def admin_take(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if await self.manager(interaction):
-            await interaction.response.send_modal(AdminCoinModal(self.cog, self.guild_id, "take"))
+
+class ShopPickerView(discord.ui.View):
+    def __init__(self, cog: "EconomyCog", guild_id: int, page: int = 0):
+        super().__init__(timeout=180)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.page = page
+        products = cog.config(guild_id)["shop"]
+        self.total_pages = max(1, (len(products) + 24) // 25)
+        self.add_item(ShopBuySelect(cog, guild_id, page))
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        has_pages = self.total_pages > 1
+        for child in self.children:
+            if isinstance(child, discord.ui.Button):
+                if child.custom_id == "shop_prev":
+                    child.disabled = self.page <= 0
+                    if not has_pages:
+                        child.disabled = True
+                elif child.custom_id == "shop_next":
+                    child.disabled = self.page >= self.total_pages - 1
+                    if not has_pages:
+                        child.disabled = True
+
+    @discord.ui.button(label="◀ Anterior", style=discord.ButtonStyle.secondary, custom_id="shop_prev", row=1)
+    async def prev_page(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.page = max(0, self.page - 1)
+        await interaction.response.edit_message(view=ShopPickerView(self.cog, self.guild_id, self.page))
+
+    @discord.ui.button(label="Próxima ▶", style=discord.ButtonStyle.secondary, custom_id="shop_next", row=1)
+    async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.page = min(self.total_pages - 1, self.page + 1)
+        await interaction.response.edit_message(view=ShopPickerView(self.cog, self.guild_id, self.page))
 
 
 class ShopView(discord.ui.View):
@@ -594,24 +669,24 @@ class ShopView(discord.ui.View):
         super().__init__(timeout=300)
         self.cog = cog
         self.guild_id = guild_id
-        for product in cog.config(guild_id)["shop"][:12]:
-            button = discord.ui.Button(
-                label=f"{product['name']} — {product['price']}",
-                style=discord.ButtonStyle.primary,
-                custom_id=f"eco_buy:{product['id']}",
-            )
-            button.callback = self.make_callback(int(product["id"]))
-            self.add_item(button)
 
-    def make_callback(self, product_id: int):
-        async def callback(interaction: discord.Interaction) -> None:
-            result = await self.cog.buy(interaction.guild, interaction.user, product_id)
-            if interaction.response.is_done():
-                await interaction.followup.send(result, ephemeral=True)
-            else:
-                await interaction.response.send_message(result, ephemeral=True)
-
-        return callback
+    @discord.ui.button(label="Escolher item", emoji="🛒", style=discord.ButtonStyle.success)
+    async def pick_item(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        config = self.cog.config(self.guild_id)
+        if not config["shop"]:
+            await interaction.response.send_message("Nenhum produto cadastrado no momento.", ephemeral=True)
+            return
+        view = ShopPickerView(self.cog, self.guild_id, page=0)
+        # Hide pagination buttons when only one page to keep it compact.
+        if view.total_pages <= 1:
+            for child in list(view.children):
+                if isinstance(child, discord.ui.Button):
+                    view.remove_item(child)
+        await interaction.response.send_message(
+            content="Escolha o item que deseja comprar:",
+            view=view,
+            ephemeral=True,
+        )
 
 
 class EconomyCog(commands.Cog):
@@ -1032,19 +1107,25 @@ class EconomyCog(commands.Cog):
             await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
             return
         config = self.config(interaction.guild.id)
-        embed = discord.Embed(title="Server shop", color=discord.Color.green())
-        embed.description = "Click a product to buy. The ID also works in `/buy`."
-        for product in config["shop"]:
-            extra = (
-                f"Role <@&{product['role_id']}>" if product["kind"] == "cargo" else product["kind"]
-            )
-            embed.add_field(
-                name=f"`{product['id']}` {product['name']} — {coin_label(config, int(product['price']))}",
-                value=f"{product['description'] or 'No description'} · {extra}",
-                inline=False,
-            )
-        if not config["shop"]:
-            embed.description = "No products registered. Um gerente pode cadastrar pelo `/ecodashboard`."
+        embed = discord.Embed(title="🛒 XF-Store", color=discord.Color.from_rgb(47, 49, 54))
+        embed.set_author(name=f"{interaction.guild.name} Store" if interaction.guild else "XF-Store")
+        if config["shop"]:
+            lines: list[str] = []
+            for product in config["shop"]:
+                price = coin_label(config, int(product["price"]))
+                name = str(product.get("name") or "Item")
+                kind = str(product.get("kind") or "item")
+                role_id = int(product.get("role_id") or 0)
+                if kind == "cargo" and role_id:
+                    lines.append(f"**{name}** — {price}\nRole: <@&{role_id}>")
+                else:
+                    desc = str(product.get("description") or kind)
+                    lines.append(f"**{name}** — {price}\n{desc}")
+            embed.description = "\n\n".join(lines)
+            embed.set_footer(text="Use o botão abaixo para abrir a seleção e comprar um item • /buy <id> também funciona")
+        else:
+            embed.description = "Nenhum produto cadastrado. Um gerente pode cadastrar pelo `/ecodashboard`."
+            embed.set_footer(text="Loja vazia")
         await interaction.response.send_message(
             embed=embed,
             view=ShopView(self, interaction.guild.id),

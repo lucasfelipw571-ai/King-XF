@@ -1,6 +1,6 @@
 # King XF Discord Bot
 
-An English-language Discord bot with moderation tools, preventive moderation, private support tickets, giveaways, join-only invite tracking, welcome messages, an embed editor, gamification, server utilities, optional NVIDIA AI tools, polls, and custom replies. Staff dashboards are in Portuguese; member-facing bot messages remain in English.
+An English-language Discord bot with moderation tools, preventive moderation, private support tickets, join-only invite tracking, welcome messages, an embed editor, gamification, server utilities, optional NVIDIA AI tools, polls, and custom replies. Staff dashboards are in Portuguese; member-facing bot messages remain in English.
 
 ## Invite tracking
 
@@ -88,7 +88,6 @@ Keep that terminal open while the bot is online. When it starts successfully, it
 - `/dashboard` — open the interactive server dashboard and command guide.
 - `/modpanel` — open the moderator-only control panel.
 - `/ticketdashboard` — configure and manage the ticket system.
-- `/giveawaydashboard` — create and manage giveaways.
 - `/pythonacademy` — create the complete, read-only Python Academy category.
 
 ## Python Academy
@@ -108,12 +107,6 @@ The button only adds missing channels or lessons; it does not delete existing ch
 The ticket channel is visible to its owner, configured support roles, and King XF. Support staff can claim tickets. The owner or support staff can close them; King XF sends a text transcript to the configured log channel, hides the archived channel from the ticket owner, and leaves it available to staff. The dashboard can refresh its open/closed counts and list open tickets. Give King XF **Manage Channels** and **Attach Files**, and make sure its role can view the chosen category and log channel.
 
 Ticket settings and ticket records are stored in `ticket_data.json` in the project folder.
-
-## Giveaway dashboard
-
-Run `/giveawaydashboard` and use its private controls to start a giveaway, review active giveaways, end one early, or reroll its winners. When starting one, enter a prize, a duration from `1m` to `30d` (`m` = minutes, `h` = hours, `d` = days), and 1–20 winners. Members enter with the giveaway button. King XF selects winners randomly when the timer expires or a manager ends the giveaway. A manager can reroll without selecting the previous winner(s).
-
-Giveaway state is stored in `giveaways.json`, so timers and entries survive a bot restart.
 
 ## Moderation panel
 
@@ -167,7 +160,7 @@ Detection runs on messages and edits. Spam counts messages inside a window, raid
 
 ### NVIDIA AI tools (optional)
 
-`/askai` answers a question privately using the member's language, the last 20 turns of personal memory, optional recent channel context, and permanent server facts. `/summarize` privately summarizes recent text messages in the current channel in the caller's language. `/serverplan` creates a preview of roles and channels and waits for a manager to approve it. `/transcribe` transcribes an attached audio file.
+The AI chat responds automatically in the configured channel (`AI_CHAT_CHANNEL_ID`, e.g. the server's AI chat channel). It always replies in English, regardless of the user's language. It keeps per-user conversation memory, and can use recent channel context, personal user memories, and permanent server facts. On AI service failures it returns a safe English fallback message. `/summarize` privately summarizes recent text messages in the current channel. `/serverplan` creates a preview of roles and channels and waits for a manager to approve it. `/transcribe` transcribes an attached audio file.
 
 `/aimemory` opens the AI dashboard: memory and context toggle, context size, token limit, temperature, permanent persona, server facts, memory wipe, and usage stats. `/airemember` saves a fact, `/aiforget` removes one by ID, `/aifacts` lists them, and `/aistats` shows usage. Facts and settings live in `kingxf_memory.sqlite3`. AI commands need a valid `NVIDIA_API_KEY` in `.env`; never paste that key into Discord or chat. `NVIDIA_CHAT_MODEL` selects the chat model. Restart the bot after changing `.env`.
 
